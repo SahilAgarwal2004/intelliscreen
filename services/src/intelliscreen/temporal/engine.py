@@ -12,17 +12,20 @@ from intelliscreen.config.settings import get_settings
 from intelliscreen.core.exceptions import TemporalEngineError
 from intelliscreen.core.logging import get_logger
 from intelliscreen.core.schemas import (
+    AudioObservation,
     BehaviorEvent,
     EventType,
     FrameObservation,
     GazeDirection,
 )
 from intelliscreen.temporal.trackers import (
+    ExcessiveNoiseTracker,
     FaceAbsenceTracker,
     GazeDeviationTracker,
     HeadTurnTracker,
     MultipleFacesTracker,
     PhoneDetectionTracker,
+    SpeakingTracker,
 )
 from intelliscreen.temporal.window import (
     SlidingWindowBuffer,
@@ -43,6 +46,8 @@ class TemporalEngineConfig:
     prolonged_look_away_sec: float = 4.0
     directional_look_away_sec: float = 2.0
     head_turn_sec: float = 2.0
+    speech_alert_sec: float = 2.0
+    excessive_noise_alert_sec: float = 3.0
     sliding_window_sec: float = 30.0
     debounce_frames: int = 2
 
@@ -55,6 +60,8 @@ class TemporalEngineConfig:
             multiple_faces_alert_sec=settings.temporal_multiple_faces_alert_sec,
             phone_presence_alert_sec=settings.temporal_phone_presence_alert_sec,
             prolonged_look_away_sec=settings.temporal_suspicious_look_away_min_sec,
+            speech_alert_sec=settings.temporal_speech_alert_sec,
+            excessive_noise_alert_sec=settings.temporal_noise_alert_sec,
             sliding_window_sec=settings.temporal_sliding_window_sec,
         )
 
@@ -92,6 +99,14 @@ class TemporalEventEngine:
         self.head_turn_tracker = HeadTurnTracker(
             min_duration_sec=self.config.head_turn_sec,
             debounce_frames=self.config.debounce_frames,
+        )
+        self.speaking_tracker = SpeakingTracker(
+            min_duration_sec=self.config.speech_alert_sec,
+            debounce_frames=1,
+        )
+        self.noise_tracker = ExcessiveNoiseTracker(
+            min_duration_sec=self.config.excessive_noise_alert_sec,
+            debounce_frames=1,
         )
 
         # 2. Sliding Window Buffer
@@ -227,6 +242,54 @@ class TemporalEventEngine:
 
         return new_events
 
+    def process_audio_observation(self, observation: AudioObservation) -> list[BehaviorEvent]:
+        """Ingest a single AudioObservation and return any newly triggered or finalized BehaviorEvents.
+
+        Args:
+            observation: Canonical AudioObservation domain object.
+
+        Returns:
+            list[BehaviorEvent]: High-level behavioral events emitted during this audio step.
+        """
+        t_sec = observation.timestamp_ms / 1000.0
+        if t_sec > self._last_processed_time_sec:
+            self._last_processed_time_sec = t_sec
+
+        new_events: list[BehaviorEvent] = []
+
+        # 1. Speaking / Whispering Detection Tracker
+        speech_events = self.speaking_tracker.step(
+            time_sec=t_sec,
+            active=observation.speech_detected,
+            confidence=observation.speech_confidence,
+            metadata={
+                "whisper": observation.whisper_detected,
+                "rms_dbfs": observation.rms_dbfs,
+                "transcript": observation.transcript,
+                "keywords": observation.keywords_matched,
+            },
+        )
+        new_events.extend(speech_events)
+
+        # 2. Excessive Noise / Acoustic Anomaly Tracker
+        noise_events = self.noise_tracker.step(
+            time_sec=t_sec,
+            active=observation.loud_noise_detected,
+            confidence=0.85,
+            metadata={
+                "rms_dbfs": observation.rms_dbfs,
+            },
+        )
+        new_events.extend(noise_events)
+
+        # Buffer observation and events
+        self.window_buffer.add_audio_observation(observation)
+        for ev in new_events:
+            self.window_buffer.add_event(ev)
+            self._all_events.append(ev)
+
+        return new_events
+
     def flush(self, current_time_sec: float | None = None) -> list[BehaviorEvent]:
         """Finalize any active condition streaks upon interview completion.
 
@@ -248,6 +311,8 @@ class TemporalEventEngine:
         flushed.extend(self.phone_tracker.flush(now))
         flushed.extend(self.head_turn_tracker.flush(now))
         flushed.extend(self.gaze_tracker.flush(now))
+        flushed.extend(self.speaking_tracker.flush(now))
+        flushed.extend(self.noise_tracker.flush(now))
 
         for ev in flushed:
             self.window_buffer.add_event(ev)
@@ -264,6 +329,8 @@ class TemporalEventEngine:
             self.phone_tracker,
             self.head_turn_tracker,
             self.gaze_tracker.prolonged_tracker,
+            self.speaking_tracker,
+            self.noise_tracker,
         ]
         for tr in trackers:
             if tr._active_event is not None:
@@ -285,6 +352,8 @@ class TemporalEventEngine:
         self.phone_tracker.reset()
         self.gaze_tracker.reset()
         self.head_turn_tracker.reset()
+        self.speaking_tracker.reset()
+        self.noise_tracker.reset()
         self.window_buffer.reset()
         self._all_events.clear()
         self._last_processed_time_sec = -1.0

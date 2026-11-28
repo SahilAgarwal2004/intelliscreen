@@ -449,3 +449,40 @@ class GazeDeviationTracker:
         self.prolonged_tracker.reset()
         self._direction_streak = None
         self._active_direction = GazeDirection.CENTER
+
+
+# ============================================================================
+# Audio Temporal Trackers
+# ============================================================================
+
+class SpeakingTracker(BaseConditionTracker):
+    """Tracks continuous human speech or whispering during the examination."""
+
+    def __init__(
+        self,
+        min_duration_sec: float = 2.0,
+        debounce_frames: int = 1,
+    ) -> None:
+        super().__init__(
+            event_type=EventType.SPEAKING_DETECTED,
+            min_duration_sec=min_duration_sec,
+            debounce_frames=debounce_frames,
+            source="audio_engine",
+        )
+
+
+class ExcessiveNoiseTracker(BaseConditionTracker):
+    """Tracks continuous acoustic energy spikes or background commotion."""
+
+    def __init__(
+        self,
+        min_duration_sec: float = 3.0,
+        debounce_frames: int = 1,
+    ) -> None:
+        super().__init__(
+            event_type=EventType.EXCESSIVE_NOISE,
+            min_duration_sec=min_duration_sec,
+            debounce_frames=debounce_frames,
+            source="audio_engine",
+        )
+

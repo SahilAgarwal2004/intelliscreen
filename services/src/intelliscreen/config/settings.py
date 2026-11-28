@@ -157,6 +157,46 @@ class Settings(BaseSettings):
         description="Scores above this boundary are classified as CRITICAL severity.",
     )
 
+    # Audio & Acoustic Analysis Thresholds
+    audio_sample_rate: int = Field(
+        default=16000,
+        description="Standardized audio sampling rate (Hz) for acoustic analysis.",
+    )
+    audio_silence_threshold_dbfs: float = Field(
+        default=-45.0,
+        description="Threshold (dBFS) below which audio is classified as silence.",
+    )
+    audio_loud_noise_threshold_dbfs: float = Field(
+        default=-18.0,
+        description="Threshold (dBFS) above which audio is classified as loud anomaly/banging.",
+    )
+    audio_speech_confidence_threshold: float = Field(
+        default=0.50,
+        ge=0.0,
+        le=1.0,
+        description="Minimum confidence to accept VAD speech detection.",
+    )
+    audio_whisper_dbfs_min: float = Field(
+        default=-45.0,
+        description="Lower dBFS bound for whispered speech detection.",
+    )
+    audio_whisper_dbfs_max: float = Field(
+        default=-26.0,
+        description="Upper dBFS bound for whispered speech detection.",
+    )
+    temporal_speech_alert_sec: float = Field(
+        default=2.0,
+        ge=0.5,
+        le=10.0,
+        description="Duration of continuous speech before triggering a proctoring alert.",
+    )
+    temporal_noise_alert_sec: float = Field(
+        default=3.0,
+        ge=0.5,
+        le=15.0,
+        description="Duration of continuous loud noise before triggering a proctoring alert.",
+    )
+
     # NLP & Speech-to-Text
     nlp_embedding_model: str = "all-MiniLM-L6-v2"
     stt_model_size: str = "base.en"

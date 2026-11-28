@@ -249,6 +249,131 @@ export const initializeSocket = (httpServer) => {
       }
     });
 
+    // Ingest periodic audio chunk slices (2.5s slices Base64)
+    socket.on("audio_chunk", async (data) => {
+      const { attemptId, sessionId, audioBase64, timestamp = Date.now(), audioLevel = null } = data || {};
+
+      if (!attemptId || !audioBase64) return;
+
+      const currentAudioLevel = typeof audioLevel === "number" ? audioLevel : 0;
+
+      // Track sustained vocal volume chunks (level >= 12 is active speaking/reading question)
+      if (currentAudioLevel >= 12) {
+        socket.consecutiveLoudSlices = (socket.consecutiveLoudSlices || 0) + 1;
+      } else {
+        socket.consecutiveLoudSlices = 0;
+      }
+
+      console.log(
+        `[Audio Proctoring] Received chunk from attempt ${attemptId}: level=${currentAudioLevel}, loudStreak=${socket.consecutiveLoudSlices}`
+      );
+
+      const pythonServiceUrl = process.env.PYTHON_AI_SERVICE_URL;
+      let handledByAi = false;
+
+      if (pythonServiceUrl) {
+        try {
+          const aiResponse = await axios.post(
+            `${pythonServiceUrl}/sessions/${sessionId || attemptId}/audio-chunk`,
+            {
+              audio_base64: audioBase64,
+              timestamp_ms: timestamp,
+              audio_level: currentAudioLevel,
+            },
+            { timeout: 4000 }
+          );
+
+          const {
+            speech_detected,
+            whisper_detected,
+            loud_noise_detected,
+            transcript,
+            has_cheating_keywords,
+            is_malpractice_flagged,
+            anomaly_type,
+            message,
+            severity,
+            instantaneous_suspicion_score,
+            speech_confidence,
+          } = aiResponse.data;
+
+          console.log(`[Audio Proctoring] AI result:`, {
+            speech_detected,
+            whisper_detected,
+            has_cheating_keywords,
+            is_malpractice_flagged,
+            transcript: transcript || "(none)",
+          });
+
+          // Malpractice if AI flags it, or speech / cheating keywords are detected
+          const shouldFlag =
+            is_malpractice_flagged || speech_detected || has_cheating_keywords || whisper_detected;
+
+          if (shouldFlag) {
+            handledByAi = true;
+            let finalAnomalyType =
+              anomaly_type ||
+              (has_cheating_keywords || speech_detected || whisper_detected
+                ? "speaking_detected"
+                : "audio_anomaly");
+            let finalMessage =
+              message ||
+              (has_cheating_keywords
+                ? "Cheating or examination inquiry keywords detected in spoken audio"
+                : speech_detected
+                ? "Candidate is speaking or unauthorized human voice was detected in the exam room"
+                : "Suspicious vocal audio communication detected");
+
+            const normalizedSeverity = (severity || "medium").toLowerCase();
+            const finalSeverity =
+              has_cheating_keywords || normalizedSeverity === "critical"
+                ? "high"
+                : ["low", "medium", "high"].includes(normalizedSeverity)
+                ? normalizedSeverity
+                : "medium";
+
+            await handleAnomalyEnforcement(io, socket, {
+              attemptId,
+              sessionId,
+              anomalyType: finalAnomalyType,
+              message: finalMessage,
+              severity: finalSeverity,
+              confidence: speech_confidence || 0.88,
+              metadata: {
+                transcript: transcript || null,
+                whisper: whisper_detected || false,
+                suspicionScore: instantaneous_suspicion_score,
+                hasCheatingKeywords: has_cheating_keywords || false,
+                source: "audio_proctoring",
+              },
+            });
+          }
+        } catch (axiosErr) {
+          console.warn(`[Audio Proctoring] AI analysis request warning: ${axiosErr.message}`);
+        }
+      }
+
+      // Hybrid Guard: If AI service timed out/offline, but live microphone detected sustained voice
+      if (!handledByAi && (socket.consecutiveLoudSlices >= 2 || currentAudioLevel >= 24)) {
+        console.log(
+          `[Audio Proctoring] Hybrid volume guard triggered for ${attemptId} (level=${currentAudioLevel}, streak=${socket.consecutiveLoudSlices})`
+        );
+        await handleAnomalyEnforcement(io, socket, {
+          attemptId,
+          sessionId,
+          anomalyType: "speaking_detected",
+          message: "Candidate vocalization or background human conversation detected",
+          severity: "high",
+          confidence: 0.9,
+          metadata: {
+            audioLevel: currentAudioLevel,
+            consecutiveLoudSlices: socket.consecutiveLoudSlices,
+            source: "hybrid_volume_guard",
+          },
+        });
+      }
+    });
+
     // Ingest browser events (Tab switch, Fullscreen exit, Blur)
     socket.on("client_incident", async ({ attemptId, sessionId, incidentType, details }) => {
       if (!attemptId) return;
