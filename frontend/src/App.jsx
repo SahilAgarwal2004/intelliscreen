@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useCallback } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { Navbar } from "./components/Navbar";
 import { LandingPage } from "./pages/LandingPage";
@@ -9,24 +9,50 @@ import { CandidatePortal } from "./pages/CandidatePortal";
 import { ExamSession } from "./pages/ExamSession";
 import { ExamSubmitted } from "./pages/ExamSubmitted";
 
+const ACTIVE_EXAM_STORAGE_KEY = "intelliscreen_active_exam";
+const CANDIDATE_TOKEN_KEY = "intelliscreen_candidate_token";
+
 function MainApp() {
   const { isAuthenticated, loading } = useAuth();
-  const [currentView, setCurrentView] = useState("landing");
-  const [selectedTestForAnalytics, setSelectedTestForAnalytics] = useState(null);
-  const [candidateShareableLink, setCandidateShareableLink] = useState("");
-  const [activeExamData, setActiveExamData] = useState(null);
-  const [examResult, setExamResult] = useState(null);
-
-  // Check URL pathname on mount (e.g. /test/a19dbcf7cbec)
-  useEffect(() => {
+  const initialExamData = (() => {
+    try {
+      const saved = sessionStorage.getItem(ACTIVE_EXAM_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  })();
+  const initialTestCode = (() => {
     const path = window.location.pathname;
     if (path.startsWith("/test/")) {
-      const code = path.replace("/test/", "").trim();
-      if (code) {
-        setCandidateShareableLink(code);
-        setCurrentView("candidate_entry");
-      }
+      return path.replace("/test/", "").trim();
     }
+    return "";
+  })();
+  const [currentView, setCurrentView] = useState(() =>
+    initialExamData ? "exam_session" : initialTestCode ? "candidate_entry" : "landing"
+  );
+  const [selectedTestForAnalytics, setSelectedTestForAnalytics] = useState(null);
+  const [candidateShareableLink, setCandidateShareableLink] = useState(initialTestCode);
+  const [activeExamData, setActiveExamData] = useState(initialExamData);
+  const [examResult, setExamResult] = useState(null);
+
+  const handleExamFinished = useCallback((resultPayload) => {
+    try {
+      sessionStorage.removeItem(ACTIVE_EXAM_STORAGE_KEY);
+      sessionStorage.removeItem(CANDIDATE_TOKEN_KEY);
+    } catch { /* ignore */ }
+    setExamResult(resultPayload);
+    setCurrentView("exam_submitted");
+  }, []);
+
+  const handleExamTerminated = useCallback(() => {
+    try {
+      sessionStorage.removeItem(ACTIVE_EXAM_STORAGE_KEY);
+      sessionStorage.removeItem(CANDIDATE_TOKEN_KEY);
+    } catch { /* ignore */ }
+    setActiveExamData(null);
+    setCurrentView("landing");
   }, []);
 
   if (loading) {
@@ -91,6 +117,12 @@ function MainApp() {
           <CandidatePortal
             initialShareableLink={candidateShareableLink}
             onStartExam={(examPayload) => {
+              try {
+                sessionStorage.setItem(ACTIVE_EXAM_STORAGE_KEY, JSON.stringify(examPayload));
+                if (examPayload?.candidateToken) {
+                  sessionStorage.setItem(CANDIDATE_TOKEN_KEY, examPayload.candidateToken);
+                }
+              } catch { /* ignore storage quota errors */ }
               setActiveExamData(examPayload);
               setCurrentView("exam_session");
             }}
@@ -100,14 +132,8 @@ function MainApp() {
         {currentView === "exam_session" && activeExamData && (
           <ExamSession
             examData={activeExamData}
-            onExamFinished={(resultPayload) => {
-              setExamResult(resultPayload);
-              setCurrentView("exam_submitted");
-            }}
-            onExamTerminated={() => {
-              setActiveExamData(null);
-              setCurrentView("landing");
-            }}
+            onExamFinished={handleExamFinished}
+            onExamTerminated={handleExamTerminated}
           />
         )}
 

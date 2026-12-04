@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from "react";
+import { useRef, useEffect, useState } from "react";
 import { Camera, Mic, AlertTriangle } from "lucide-react";
 
 export const ProctorCamera = ({
@@ -7,22 +7,28 @@ export const ProctorCamera = ({
   sessionId,
   strikes = 0,
   maxStrikes = 3,
-  onWarningIssued,
-  onForceTerminate,
+  includeDiagnostics = false,
 }) => {
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const mediaRecorderRef = useRef(null);
-  const [streamActive, setStreamActive] = useState(false);
+  const [mediaError, setMediaError] = useState("");
   const [audioLevel, setAudioLevel] = useState(0);
   const audioLevelRef = useRef(0);
+  const peakAudioLevelRef = useRef(0);
   const socketRef = useRef(socket);
+  const includeDiagnosticsRef = useRef(includeDiagnostics);
 
   useEffect(() => {
     socketRef.current = socket;
   }, [socket]);
 
   useEffect(() => {
+    includeDiagnosticsRef.current = includeDiagnostics;
+  }, [includeDiagnostics]);
+
+  useEffect(() => {
+    let isMounted = true;
     let stream = null;
     let frameInterval = null;
     let audioContext = null;
@@ -32,16 +38,53 @@ export const ProctorCamera = ({
 
     const startMediaCapture = async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
+        const acquiredStream = await navigator.mediaDevices.getUserMedia({
           video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { max: 15 } },
           audio: true,
+        });
+
+        if (!isMounted) {
+          acquiredStream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        stream = acquiredStream;
+
+        // Report unexpected live hardware disconnects cleanly (detached before teardown)
+        acquiredStream.getVideoTracks().forEach((track) => {
+          track.onended = () => {
+            if (!isMounted) return;
+            setMediaError("Camera feed interrupted");
+            const liveSocket = socketRef.current;
+            if (liveSocket?.connected) {
+              liveSocket.emit("client_incident", {
+                attemptId,
+                sessionId,
+                incidentType: "camera_interruption",
+                details: { reason: "video_track_ended", timestamp: Date.now() },
+              });
+            }
+          };
+        });
+        acquiredStream.getAudioTracks().forEach((track) => {
+          track.onended = () => {
+            if (!isMounted) return;
+            const liveSocket = socketRef.current;
+            if (liveSocket?.connected) {
+              liveSocket.emit("client_incident", {
+                attemptId,
+                sessionId,
+                incidentType: "microphone_interruption",
+                details: { reason: "audio_track_ended", timestamp: Date.now() },
+              });
+            }
+          };
         });
 
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.play().catch(() => {});
         }
-        setStreamActive(true);
+        setMediaError("");
 
         // Setup Audio Analyser for VU Meter
         try {
@@ -62,6 +105,9 @@ export const ProctorCamera = ({
             const currentVol = Math.min(100, Math.round((average / 128) * 100));
             setAudioLevel(currentVol);
             audioLevelRef.current = currentVol;
+            if (currentVol > peakAudioLevelRef.current) {
+              peakAudioLevelRef.current = currentVol;
+            }
             animFrame = requestAnimationFrame(updateVolume);
           };
           updateVolume();
@@ -93,6 +139,8 @@ export const ProctorCamera = ({
 
               rec.ondataavailable = (e) => {
                 const liveSocket = socketRef.current;
+                const slicePeak = Math.max(audioLevelRef.current, peakAudioLevelRef.current);
+                peakAudioLevelRef.current = 0;
                 if (e.data && e.data.size > 0 && liveSocket && liveSocket.connected) {
                   const reader = new FileReader();
                   reader.onloadend = () => {
@@ -101,7 +149,7 @@ export const ProctorCamera = ({
                       attemptId,
                       sessionId,
                       audioBase64: base64Audio,
-                      audioLevel: audioLevelRef.current,
+                      audioLevel: slicePeak,
                       timestamp: Date.now(),
                     });
                   };
@@ -112,7 +160,7 @@ export const ProctorCamera = ({
               rec.start();
               setTimeout(() => {
                 if (rec.state === "recording") {
-                  try { rec.stop(); } catch (_) {}
+                  try { rec.stop(); } catch { /* ignore stop race */ }
                 }
                 if (isCapturingAudio) {
                   recordNextSlice();
@@ -155,53 +203,40 @@ export const ProctorCamera = ({
               frameBase64,
               frameIndex: frameIndex++,
               timestamp: Date.now(),
+              ...(import.meta.env.DEV && includeDiagnosticsRef.current
+                ? { includeDiagnostics: true }
+                : {}),
             });
           }
         }, 500);
 
       } catch (err) {
         console.error("Camera & Mic capture error:", err);
+        setMediaError("Camera/Mic access denied");
       }
     };
 
     startMediaCapture();
 
     return () => {
+      isMounted = false;
       isCapturingAudio = false;
       if (frameInterval) clearInterval(frameInterval);
       if (animFrame) cancelAnimationFrame(animFrame);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.stop();
+        try { mediaRecorderRef.current.stop(); } catch { /* ignore stop race */ }
       }
       if (stream) {
-        stream.getTracks().forEach((track) => track.stop());
+        stream.getTracks().forEach((track) => {
+          track.onended = null;
+          track.stop();
+        });
       }
       if (audioContext && audioContext.state !== "closed") {
-        audioContext.close();
+        audioContext.close().catch(() => {});
       }
     };
-  }, [attemptId, sessionId, socket]);
-
-  // Setup Socket Listeners for 3-Strike Events
-  useEffect(() => {
-    if (!socket) return;
-
-    const handleWarning = (data) => {
-      if (onWarningIssued) onWarningIssued(data);
-    };
-
-    const handleTerminate = (data) => {
-      if (onForceTerminate) onForceTerminate(data);
-    };
-
-    socket.on("warning_issued", handleWarning);
-    socket.on("force_terminate", handleTerminate);
-
-    return () => {
-      socket.off("warning_issued", handleWarning);
-      socket.off("force_terminate", handleTerminate);
-    };
-  }, [socket, onWarningIssued, onForceTerminate]);
+  }, [attemptId, sessionId]);
 
   return (
     <div style={{
@@ -251,16 +286,16 @@ export const ProctorCamera = ({
           gap: "5px",
           fontSize: "0.68rem",
           fontWeight: 600,
-          color: "#34d399",
+          color: mediaError ? "#f87171" : "#34d399",
         }}>
           <span style={{
             width: "6px",
             height: "6px",
             borderRadius: "50%",
-            background: "#34d399",
-            boxShadow: "0 0 8px #34d399",
+            background: mediaError ? "#ef4444" : "#34d399",
+            boxShadow: mediaError ? "0 0 8px #ef4444" : "0 0 8px #34d399",
           }} />
-          PROCTORED
+          {mediaError ? "NO MEDIA" : "PROCTORED"}
         </div>
 
         {/* Strike Indicator */}

@@ -28,5 +28,8 @@
   },
   "optionalDependencies": {
     "@rolldown/binding-darwin-arm64": "^1.2.12"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
   }
 }

@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Shield, Sparkles, Eye, Mic, AlertTriangle, ArrowRight, CheckCircle2, Cpu } from "lucide-react";
+import { useState } from "react";
+import { Sparkles, Eye, Mic, AlertTriangle, ArrowRight } from "lucide-react";
 
 export const LandingPage = ({ onGoToAuth, onGoToCandidate, onTestCodeSubmit }) => {
   const [testCodeInput, setTestCodeInput] = useState("");

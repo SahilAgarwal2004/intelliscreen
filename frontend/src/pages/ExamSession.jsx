@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import io from "socket.io-client";
 import { Clock, Shield, ChevronLeft, ChevronRight, CheckCircle2, Send } from "lucide-react";
 import { candidateApi } from "../api/client";
@@ -40,23 +40,122 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
   const [terminationReason, setTerminationReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [socket, setSocket] = useState(null);
+  const isSubmittingRef = useRef(false);
+  const [showGazeDiag, setShowGazeDiag] = useState(
+    () => import.meta.env.DEV && new URLSearchParams(window.location.search).get("diag") === "1"
+  );
+  const [gazeDiag, setGazeDiag] = useState(null);
 
-  // Initialize Socket.IO connection
+  // Final Submit
+  const handleFinalSubmit = useCallback(async () => {
+    if (isSubmittingRef.current) return;
+    isSubmittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      const res = await candidateApi.submitTest(attemptId);
+      if (res.success) {
+        onExamFinished(res.data);
+      }
+    } catch (err) {
+      console.error("Submission failed:", err);
+      isSubmittingRef.current = false;
+      setIsSubmitting(false);
+    }
+  }, [attemptId, onExamFinished]);
+
+  // Sync live attempt status on mount/refresh (restores strikes, answers/timer or exits if terminated/submitted)
   useEffect(() => {
+    let active = true;
+    const syncStatus = async () => {
+      try {
+        const res = await candidateApi.getAttemptStatus(attemptId);
+        if (!active || !res?.success || !res.data) return;
+        const { status, remainingSeconds: serverRemaining, strikes: serverStrikes, answers: serverAnswers } = res.data;
+        if (typeof serverStrikes === "number") {
+          setStrikes(serverStrikes);
+        }
+        if (typeof serverRemaining === "number") {
+          setRemainingSeconds(serverRemaining);
+        }
+        if (Array.isArray(serverAnswers) && serverAnswers.length > 0) {
+          const restored = {};
+          serverAnswers.forEach((a) => {
+            restored[a.questionId] = a.selectedOption;
+          });
+          setSelectedAnswers(restored);
+        }
+        if (status === "terminated") {
+          setIsTerminated(true);
+          setTerminationReason("Your assessment attempt was terminated due to proctoring policy violations.");
+        } else if (status === "submitted" || status === "expired") {
+          onExamTerminated();
+        }
+      } catch {
+        // Keep current session if transient network hiccup
+      }
+    };
+    syncStatus();
+    return () => {
+      active = false;
+    };
+  }, [attemptId, onExamTerminated]);
+
+  // Warning Handlers from Socket (memoized so listeners never re-subscribe on timer ticks)
+  const handleWarningIssued = useCallback((data) => {
+    if (typeof data?.strike === "number") {
+      setStrikes(data.strike);
+    }
+    setActiveWarning(data);
+  }, []);
+
+  const handleForceTerminate = useCallback((data) => {
+    setStrikes(data?.strikes || 3);
+    setActiveWarning(null);
+    setIsTerminated(true);
+    setTerminationReason(data?.reason || "Maximum 3 proctoring violations exceeded.");
+  }, []);
+
+  // Initialize Socket.IO connection and register strike listeners immediately before joining
+  useEffect(() => {
+    const candidateToken =
+      examData.candidateToken || sessionStorage.getItem("intelliscreen_candidate_token");
     const newSocket = io(window.location.origin, {
+      auth: { token: candidateToken },
       transports: ["websocket", "polling"],
     });
 
+    newSocket.on("joined_session", (data) => {
+      if (typeof data?.strikes === "number") {
+        setStrikes(data.strikes);
+      }
+      if (data?.sessionStatus === "terminated") {
+        setIsTerminated(true);
+        setTerminationReason("Your assessment attempt was terminated due to proctoring policy violations.");
+      }
+    });
+    newSocket.on("warning_issued", handleWarningIssued);
+    newSocket.on("force_terminate", handleForceTerminate);
+    if (import.meta.env.DEV) {
+      newSocket.on("gaze_diagnostics", setGazeDiag);
+    }
+
     newSocket.on("connect", () => {
-      newSocket.emit("join_proctoring", { attemptId, sessionId });
+      newSocket.emit("join_proctoring", { attemptId, sessionId, candidateToken });
     });
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSocket(newSocket);
 
     return () => {
+      newSocket.off("joined_session");
+      newSocket.off("warning_issued", handleWarningIssued);
+      newSocket.off("force_terminate", handleForceTerminate);
+      if (import.meta.env.DEV) {
+        newSocket.off("gaze_diagnostics", setGazeDiag);
+      }
       newSocket.disconnect();
     };
-  }, [attemptId, sessionId]);
+  }, [attemptId, sessionId, examData.candidateToken, handleWarningIssued, handleForceTerminate]);
 
   // Tab switch & Fullscreen violation detection
   useEffect(() => {
@@ -91,26 +190,22 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
     };
   }, [socket, attemptId, sessionId]);
 
-  // Countdown timer
+  // Countdown timer tick
   useEffect(() => {
-    if (remainingSeconds <= 0) {
-      handleFinalSubmit();
-      return;
-    }
-
     const interval = setInterval(() => {
-      setRemainingSeconds((prev) => {
-        if (prev <= 1) {
-          clearInterval(interval);
-          handleFinalSubmit();
-          return 0;
-        }
-        return prev - 1;
-      });
+      setRemainingSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [remainingSeconds]);
+  }, []);
+
+  // Auto-submit when timer reaches 00:00 (unless already terminated)
+  useEffect(() => {
+    if (remainingSeconds <= 0 && !isTerminated) {
+      const t = setTimeout(handleFinalSubmit, 0);
+      return () => clearTimeout(t);
+    }
+  }, [remainingSeconds, isTerminated, handleFinalSubmit]);
 
   // Handle Option Selection
   const handleSelectOption = async (optionIndex) => {
@@ -130,35 +225,7 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
     }
   };
 
-  // Final Submit
-  const handleFinalSubmit = async () => {
-    if (isSubmitting) return;
-    setIsSubmitting(true);
-    try {
-      const res = await candidateApi.submitTest(attemptId);
-      if (res.success) {
-        onExamFinished(res.data);
-      }
-    } catch (err) {
-      console.error("Submission failed:", err);
-      setIsSubmitting(false);
-    }
-  };
-
-  // Warning Handlers from Socket
-  const handleWarningIssued = (data) => {
-    setStrikes(data.strike);
-    setActiveWarning(data);
-  };
-
-  const handleForceTerminate = (data) => {
-    setStrikes(data.strikes || 3);
-    setIsTerminated(true);
-    setTerminationReason(data.reason || "Maximum 3 proctoring violations exceeded.");
-  };
-
   const currentQ = questions[currentQuestionIndex] || {};
-  const isCurrentAnswered = selectedAnswers[currentQ._id] !== undefined;
 
   const minutes = Math.floor(remainingSeconds / 60);
   const seconds = remainingSeconds % 60;
@@ -217,20 +284,40 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
           <span>{String(minutes).padStart(2, "0")}:{String(seconds).padStart(2, "0")}</span>
         </div>
 
-        {/* Right: Submit Button */}
-        <button
-          onClick={() => {
-            if (window.confirm("Are you sure you want to finish and submit your exam?")) {
-              handleFinalSubmit();
-            }
-          }}
-          disabled={isSubmitting}
-          className="btn-primary"
-          style={{ padding: "8px 18px", fontSize: "0.875rem" }}
-        >
-          <Send size={15} />
-          {isSubmitting ? "Submitting..." : "Submit Exam"}
-        </button>
+        {/* Right: Dev Diagnostics (dev-only), Strikes badge & Submit Button */}
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+          {import.meta.env.DEV && (
+            <button
+              type="button"
+              onClick={() => setShowGazeDiag((prev) => !prev)}
+              className="btn-secondary"
+              style={{ fontSize: "0.72rem", padding: "5px 10px" }}
+              title="Toggle development-only gaze diagnostic overlay"
+            >
+              {showGazeDiag ? "Hide Gaze Diag" : "Gaze Diag"}
+            </button>
+          )}
+          <span
+            data-testid="header-strikes-badge"
+            className={`badge ${strikes > 0 ? "badge-danger" : "badge-indigo"}`}
+            style={{ fontSize: "0.78rem", padding: "6px 12px" }}
+          >
+            Strikes: {strikes} / {maxStrikes}
+          </span>
+          <button
+            onClick={() => {
+              if (window.confirm("Are you sure you want to finish and submit your exam?")) {
+                handleFinalSubmit();
+              }
+            }}
+            disabled={isSubmitting}
+            className="btn-primary"
+            style={{ padding: "8px 18px", fontSize: "0.875rem" }}
+          >
+            <Send size={15} />
+            {isSubmitting ? "Submitting..." : "Submit Exam"}
+          </button>
+        </div>
       </header>
 
       {/* Main Examination Area */}
@@ -399,16 +486,64 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
         </div>
       </div>
 
-      {/* Real-time Floating Proctor Camera */}
-      <ProctorCamera
-        socket={socket}
-        attemptId={attemptId}
-        sessionId={sessionId}
-        strikes={strikes}
-        maxStrikes={maxStrikes}
-        onWarningIssued={handleWarningIssued}
-        onForceTerminate={handleForceTerminate}
-      />
+      {/* Real-time Floating Proctor Camera (stopped upon termination or submission) */}
+      {!isTerminated && !isSubmitting && (
+        <ProctorCamera
+          socket={socket}
+          attemptId={attemptId}
+          sessionId={sessionId}
+          strikes={strikes}
+          maxStrikes={maxStrikes}
+          includeDiagnostics={import.meta.env.DEV && showGazeDiag}
+        />
+      )}
+
+      {/* Development-Only Collapsible Gaze Diagnostics Overlay */}
+      {import.meta.env.DEV && showGazeDiag && !isTerminated && !isSubmitting && (
+        <div
+          style={{
+            position: "fixed",
+            bottom: "24px",
+            left: "24px",
+            zIndex: 55,
+            width: "340px",
+            background: "rgba(18, 18, 22, 0.94)",
+            border: "1px solid rgba(192, 132, 252, 0.45)",
+            borderRadius: "10px",
+            padding: "10px 12px",
+            fontFamily: "var(--font-mono)",
+            fontSize: "0.7rem",
+            color: "#e4e4e7",
+            boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px", fontWeight: 700, color: "#c084fc" }}>
+            <span>DEV GAZE DIAGNOSTICS</span>
+            <button
+              type="button"
+              onClick={() => setShowGazeDiag(false)}
+              style={{ background: "none", border: "none", color: "#a1a1aa", cursor: "pointer", fontSize: "0.7rem" }}
+            >
+              [hide]
+            </button>
+          </div>
+          {!gazeDiag ? (
+            <div style={{ color: "#a1a1aa" }}>Waiting for next proctoring frame...</div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "3px", lineHeight: 1.4 }}>
+              <div>Base Gaze: ({gazeDiag.baseline_gaze?.yaw}°, {gazeDiag.baseline_gaze?.pitch}°) | Pose: ({gazeDiag.baseline_head_pose?.yaw}°, {gazeDiag.baseline_head_pose?.pitch}°)</div>
+              <div>Live Gaze: ({gazeDiag.raw_gaze?.yaw}°, {gazeDiag.raw_gaze?.pitch}°) | Pose: ({gazeDiag.raw_head_pose?.yaw}°, {gazeDiag.raw_head_pose?.pitch}°)</div>
+              <div>Rel (smoothed): yaw {gazeDiag.smoothed_gaze?.yaw}° | pitch {gazeDiag.smoothed_gaze?.pitch}°</div>
+              <div>Tol: yaw ±{gazeDiag.thresholds?.yaw}° | up +{gazeDiag.thresholds?.pitch_up}° / dn -{gazeDiag.thresholds?.pitch_down}°</div>
+              <div>Quality: conf {gazeDiag.landmark_confidence} | EAR {gazeDiag.avg_ear} | blink {String(gazeDiag.is_blinking)} | ok {String(gazeDiag.gaze_reliable)}</div>
+              <div>State: {gazeDiag.anomaly_state} | out {String(gazeDiag.gaze_out_of_bounds_instant)} | dur {gazeDiag.temporal_gaze_duration_sec}s</div>
+              <div style={{ color: gazeDiag.strike_eligible ? "#f87171" : "#34d399" }}>
+                Strike Eligible: {String(gazeDiag.strike_eligible)} ({gazeDiag.strike_reason})
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Strike 1 & 2 Warning Modal */}
       {activeWarning && (

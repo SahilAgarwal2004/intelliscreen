@@ -1,5 +1,4 @@
-import React from "react";
-import { Lock, XOctagon, AlertOctagon } from "lucide-react";
+import { Lock } from "lucide-react";
 
 export const TerminationModal = ({ reason, onExit }) => {
   return (

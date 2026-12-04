@@ -1,13 +1,14 @@
-import React, { useState, useEffect } from "react";
-import { Plus, Copy, Check, BarChart3, RefreshCw, Trash2, Clock, Users, Sparkles } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Plus, Copy, Link2, Check, BarChart3, RefreshCw, Trash2, Clock, Users, Sparkles } from "lucide-react";
 import { testApi } from "../api/client";
+import { buildTestInviteUrl, copyTextToClipboard } from "../utils/testLink";
 import { CreateTestModal } from "./CreateTestModal";
 
 export const EducatorDashboard = ({ onSelectTestForAnalytics }) => {
   const [tests, setTests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(null);
+  const [copiedState, setCopiedState] = useState(null); // { key: string, type: "code" | "link" }
   const [actionMessage, setActionMessage] = useState("");
 
   const fetchTests = async () => {
@@ -25,14 +26,31 @@ export const EducatorDashboard = ({ onSelectTestForAnalytics }) => {
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchTests();
   }, []);
 
-  const handleCopyLink = (shareableLink) => {
-    const fullUrl = `${window.location.origin}/test/${shareableLink}`;
-    navigator.clipboard.writeText(fullUrl);
-    setCopiedLink(shareableLink);
-    setTimeout(() => setCopiedLink(null), 2500);
+  const handleCopyCode = async (shareableLink) => {
+    try {
+      await copyTextToClipboard(String(shareableLink || ""));
+      setCopiedState({ key: shareableLink, type: "code" });
+      setTimeout(() => setCopiedState((prev) => (prev?.key === shareableLink && prev?.type === "code" ? null : prev)), 2500);
+    } catch {
+      setActionMessage("Failed to copy test code to clipboard");
+      setTimeout(() => setActionMessage(""), 3000);
+    }
+  };
+
+  const handleCopyLink = async (shareableLink) => {
+    try {
+      const fullUrl = buildTestInviteUrl(shareableLink);
+      await copyTextToClipboard(fullUrl);
+      setCopiedState({ key: shareableLink, type: "link" });
+      setTimeout(() => setCopiedState((prev) => (prev?.key === shareableLink && prev?.type === "link" ? null : prev)), 2500);
+    } catch {
+      setActionMessage("Failed to copy shareable link to clipboard");
+      setTimeout(() => setActionMessage(""), 3000);
+    }
   };
 
   const handleToggleStatus = async (testId) => {
@@ -225,31 +243,77 @@ export const EducatorDashboard = ({ onSelectTestForAnalytics }) => {
                     <Users size={14} /> {test.attemptsCount || 0} Submissions
                   </span>
                 </div>
+
+                {/* Separated Test Code & Shareable Link Display */}
+                <div style={{
+                  marginTop: "12px",
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: "12px",
+                  alignItems: "center",
+                  fontSize: "0.78rem",
+                  color: "var(--text-secondary)",
+                }}>
+                  <span>
+                    Code: <code data-testid="test-share-code" style={{ fontFamily: "var(--font-mono)", color: "#c084fc", background: "rgba(124,58,237,0.12)", padding: "2px 6px", borderRadius: "4px" }}>{test.shareableLink}</code>
+                  </span>
+                  <span style={{ color: "var(--text-muted)" }}>•</span>
+                  <span style={{ wordBreak: "break-all" }}>
+                    Link: <span data-testid="test-share-url" style={{ fontFamily: "var(--font-mono)", color: "#e5e5e5" }}>{buildTestInviteUrl(test.shareableLink)}</span>
+                  </span>
+                </div>
               </div>
 
-              {/* Action Controls & Unique Link */}
+              {/* Action Controls & Unique Code / Link Copy */}
               <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px" }}>
-                {/* Copy Link Button */}
+                {/* Copy Test Code Button */}
                 <button
-                  onClick={() => handleCopyLink(test.shareableLink)}
+                  type="button"
+                  onClick={() => handleCopyCode(test.shareableLink)}
                   className="btn-secondary"
                   style={{
-                    padding: "8px 14px",
-                    fontSize: "0.85rem",
-                    borderColor: copiedLink === test.shareableLink ? "var(--success)" : undefined,
-                    color: copiedLink === test.shareableLink ? "var(--success)" : undefined,
+                    padding: "8px 12px",
+                    fontSize: "0.82rem",
+                    borderColor: copiedState?.key === test.shareableLink && copiedState?.type === "code" ? "var(--success)" : undefined,
+                    color: copiedState?.key === test.shareableLink && copiedState?.type === "code" ? "var(--success)" : undefined,
                   }}
-                  title="Copy shareable link for candidates"
+                  title="Copy only the test join code"
                 >
-                  {copiedLink === test.shareableLink ? (
+                  {copiedState?.key === test.shareableLink && copiedState?.type === "code" ? (
                     <>
-                      <Check size={15} />
-                      Link Copied!
+                      <Check size={14} />
+                      Code copied
                     </>
                   ) : (
                     <>
-                      <Copy size={15} />
-                      Code: <code style={{ fontFamily: "var(--font-mono)", color: "#c084fc" }}>{test.shareableLink}</code>
+                      <Copy size={14} />
+                      Copy Code
+                    </>
+                  )}
+                </button>
+
+                {/* Copy Shareable Link Button */}
+                <button
+                  type="button"
+                  onClick={() => handleCopyLink(test.shareableLink)}
+                  className="btn-secondary"
+                  style={{
+                    padding: "8px 12px",
+                    fontSize: "0.82rem",
+                    borderColor: copiedState?.key === test.shareableLink && copiedState?.type === "link" ? "var(--success)" : undefined,
+                    color: copiedState?.key === test.shareableLink && copiedState?.type === "link" ? "var(--success)" : undefined,
+                  }}
+                  title="Copy full candidate invitation URL"
+                >
+                  {copiedState?.key === test.shareableLink && copiedState?.type === "link" ? (
+                    <>
+                      <Check size={14} />
+                      Link copied
+                    </>
+                  ) : (
+                    <>
+                      <Link2 size={14} />
+                      Copy Link
                     </>
                   )}
                 </button>

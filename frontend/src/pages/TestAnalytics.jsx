@@ -1,6 +1,29 @@
-import React, { useState, useEffect } from "react";
-import { ArrowLeft, Users, ShieldAlert, Award, Clock, AlertTriangle, CheckCircle, XCircle } from "lucide-react";
+import { useState, useEffect } from "react";
+import { ArrowLeft, ShieldAlert, CheckCircle, Copy, Link2, Check } from "lucide-react";
 import { dashboardApi } from "../api/client";
+import { buildTestInviteUrl, copyTextToClipboard } from "../utils/testLink";
+
+const EVENT_TYPE_LABELS = {
+  prohibited_object: "Prohibited Object",
+  identity_mismatch: "Identity Mismatch",
+  suspicious_keywords: "Suspicious Keywords",
+  whisper_detected: "Whisper Detected",
+  speaking_detected: "Speaking Detected",
+  excessive_noise: "Excessive Noise",
+  head_pose_deviation: "Head Pose Deviation",
+  gaze_deviation: "Gaze Deviation",
+  tab_switch: "Tab Switch",
+  fullscreen_exit: "Fullscreen Exit",
+  camera_interruption: "Camera Interruption",
+  microphone_interruption: "Microphone Interruption",
+  audio_detected: "Audio Detected",
+  multiple_faces: "Multiple Faces",
+  no_face_detected: "No Face Detected",
+  other: "Legacy / Unclassified Event",
+};
+
+const formatEventType = (type) =>
+  (EVENT_TYPE_LABELS[type] || String(type || "unknown").replace(/_/g, " ")).toUpperCase();
 
 export const TestAnalytics = ({ test, onBack }) => {
   const [attempts, setAttempts] = useState([]);
@@ -10,6 +33,7 @@ export const TestAnalytics = ({ test, onBack }) => {
   const [proctoringAudit, setProctoringAudit] = useState(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [activeTab, setActiveTab] = useState("questions"); // "questions" | "audit"
+  const [copiedType, setCopiedType] = useState(null); // "code" | "link" | null
 
   useEffect(() => {
     const fetchAttempts = async () => {
@@ -81,8 +105,36 @@ export const TestAnalytics = ({ test, onBack }) => {
           </span>
           <h1 style={{ fontSize: "1.85rem", fontWeight: 800, color: "#fff" }}>{test.title}</h1>
           <p style={{ color: "var(--text-secondary)", fontSize: "0.9rem", marginTop: "4px" }}>
-            Shareable Code: <code style={{ color: "#c084fc", fontFamily: "var(--font-mono)" }}>{test.shareableLink}</code> • Duration: {test.duration} min
+            Code: <code style={{ color: "#c084fc", fontFamily: "var(--font-mono)" }}>{test.shareableLink}</code> • Duration: {test.duration} min
           </p>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px", marginTop: "10px" }}>
+            <button
+              type="button"
+              onClick={async () => {
+                await copyTextToClipboard(test.shareableLink);
+                setCopiedType("code");
+                setTimeout(() => setCopiedType(null), 2000);
+              }}
+              className="btn-secondary"
+              style={{ padding: "5px 10px", fontSize: "0.78rem" }}
+            >
+              {copiedType === "code" ? <Check size={13} /> : <Copy size={13} />}
+              {copiedType === "code" ? "Code copied" : "Copy Code"}
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await copyTextToClipboard(buildTestInviteUrl(test.shareableLink));
+                setCopiedType("link");
+                setTimeout(() => setCopiedType(null), 2000);
+              }}
+              className="btn-secondary"
+              style={{ padding: "5px 10px", fontSize: "0.78rem" }}
+            >
+              {copiedType === "link" ? <Check size={13} /> : <Link2 size={13} />}
+              {copiedType === "link" ? "Link copied" : "Copy Link"}
+            </button>
+          </div>
         </div>
 
         <div style={{ display: "flex", gap: "16px" }}>
@@ -154,10 +206,16 @@ export const TestAnalytics = ({ test, onBack }) => {
                       </div>
                     </div>
 
-                    <div style={{ display: "flex", gap: "12px", marginTop: "10px", fontSize: "0.75rem", color: "var(--text-muted)" }}>
+                    <div style={{ display: "flex", gap: "12px", marginTop: "10px", fontSize: "0.75rem", color: "var(--text-muted)", flexWrap: "wrap" }}>
                       <span>Strikes: <strong style={{ color: att.strikes > 0 ? "var(--danger)" : "var(--success)" }}>{att.strikes}/3</strong></span>
                       <span>•</span>
-                      <span>Violations: {att.anomalyCount || 0}</span>
+                      <span>Logged Events: {att.anomalyCount || 0}</span>
+                      {(att.rawAnomalyDetections || 0) > (att.anomalyCount || 0) && (
+                        <>
+                          <span>•</span>
+                          <span>Raw Detections: {att.rawAnomalyDetections}</span>
+                        </>
+                      )}
                       <span>•</span>
                       <span>{new Date(att.startedAt).toLocaleTimeString()}</span>
                     </div>
@@ -279,10 +337,14 @@ export const TestAnalytics = ({ test, onBack }) => {
                       borderRadius: "var(--radius-md)",
                       fontSize: "0.85rem",
                       display: "flex",
+                      flexWrap: "wrap",
+                      gap: "12px",
                       justifyContent: "space-between",
                     }}>
                       <span>Strikes Enforced: <strong>{proctoringAudit?.session?.strikes || 0} / 3</strong></span>
-                      <span>Total Anomalies Flagged: <strong>{proctoringAudit?.logs?.length || 0}</strong></span>
+                      <span>Logged Events: <strong>{proctoringAudit?.logs?.length || 0}</strong></span>
+                      <span>Suppressed (Cooldown): <strong>{proctoringAudit?.anomalySummary?.suppressedEvents ?? proctoringAudit?.logs?.filter((l) => !l.strikeIssued).length ?? 0}</strong></span>
+                      <span>Raw Detections: <strong>{proctoringAudit?.anomalySummary?.rawDetections ?? proctoringAudit?.logs?.length ?? 0}</strong></span>
                     </div>
 
                     {proctoringAudit?.logs?.length === 0 ? (
@@ -307,13 +369,24 @@ export const TestAnalytics = ({ test, onBack }) => {
                         >
                           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
                             <span style={{ fontWeight: 700, fontSize: "0.85rem", color: "#fca5a5" }}>
-                              {log.type.replace(/_/g, " ").toUpperCase()}
+                              {formatEventType(log.type)}
                             </span>
-                            {log.strikeIssued && (
-                              <span className="badge badge-danger" style={{ fontSize: "0.65rem" }}>
-                                Strike {log.strikeNumber}
-                              </span>
-                            )}
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                              {(log.metadata?.occurrences || 1) > 1 && (
+                                <span className="badge" style={{ fontSize: "0.65rem", background: "rgba(255,255,255,0.08)", color: "#d4d4d8" }}>
+                                  x{log.metadata.occurrences} detections
+                                </span>
+                              )}
+                              {log.strikeIssued ? (
+                                <span className="badge badge-danger" style={{ fontSize: "0.65rem" }}>
+                                  Strike {log.strikeNumber}
+                                </span>
+                              ) : (
+                                <span className="badge badge-warning" style={{ fontSize: "0.65rem" }}>
+                                  Cooldown Suppressed
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <p style={{ fontSize: "0.85rem", color: "#e5e5e5" }}>{log.message}</p>
                           <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "6px" }}>

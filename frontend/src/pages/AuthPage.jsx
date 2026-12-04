@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { Shield, Lock, Mail, User, AlertCircle, ArrowRight } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 
@@ -7,7 +7,7 @@ export const AuthPage = ({ onSuccess }) => {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState("educator");
+  const role = "educator";
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -201,65 +201,15 @@ export const AuthPage = ({ onSuccess }) => {
           </div>
 
           {isRegister && (
-            <div>
-              <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: "8px", color: "var(--text-secondary)" }}>
-                Account Role
-              </label>
-              <div style={{ display: "flex", gap: "10px" }}>
-                <label style={{
-                  flex: 1,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "6px",
-                  padding: "10px",
-                  background: role === "educator" ? "rgba(124, 58, 237, 0.16)" : "#161616",
-                  border: `1px solid ${role === "educator" ? "#7c3aed" : "var(--border-strong)"}`,
-                  borderRadius: "var(--radius-md)",
-                  cursor: "pointer",
-                  fontSize: "0.85rem",
-                  fontWeight: 600,
-                  color: role === "educator" ? "#c084fc" : "var(--text-secondary)",
-                  transition: "all var(--transition-fast)",
-                }}>
-                  <input
-                    type="radio"
-                    name="role"
-                    value="educator"
-                    checked={role === "educator"}
-                    onChange={(e) => setRole(e.target.value)}
-                    style={{ display: "none" }}
-                  />
-                  Educator
-                </label>
-
-                <label style={{
-                  flex: 1,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "6px",
-                  padding: "10px",
-                  background: role === "admin" ? "rgba(192, 38, 211, 0.16)" : "#161616",
-                  border: `1px solid ${role === "admin" ? "#c026d3" : "var(--border-strong)"}`,
-                  borderRadius: "var(--radius-md)",
-                  cursor: "pointer",
-                  fontSize: "0.85rem",
-                  fontWeight: 600,
-                  color: role === "admin" ? "#e879f9" : "var(--text-secondary)",
-                  transition: "all var(--transition-fast)",
-                }}>
-                  <input
-                    type="radio"
-                    name="role"
-                    value="admin"
-                    checked={role === "admin"}
-                    onChange={(e) => setRole(e.target.value)}
-                    style={{ display: "none" }}
-                  />
-                  Admin
-                </label>
-              </div>
+            <div style={{
+              fontSize: "0.8rem",
+              color: "var(--text-muted)",
+              background: "#161616",
+              border: "1px solid var(--border-subtle)",
+              borderRadius: "var(--radius-md)",
+              padding: "10px 12px",
+            }}>
+              New accounts are provisioned with the <strong style={{ color: "#c084fc" }}>Educator</strong> role.
             </div>
           )}
 

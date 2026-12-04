@@ -1,5 +1,3 @@
-const API_BASE = "";
-
 export async function apiRequest(endpoint, options = {}) {
   const token = localStorage.getItem("intelliscreen_token");
 
@@ -86,9 +84,32 @@ export const testApi = {
 // ----------------------------------------------------
 // Candidate Assessment API
 // ----------------------------------------------------
+const CANDIDATE_TOKEN_KEY = "intelliscreen_candidate_token";
+
+export const candidateAuthHeader = () => {
+  try {
+    const t = sessionStorage.getItem(CANDIDATE_TOKEN_KEY);
+    return t ? { "X-Candidate-Token": t } : {};
+  } catch {
+    return {};
+  }
+};
+
 export const candidateApi = {
   getTestInfo: (shareableLink) =>
     apiRequest(`/api/candidate/test-info/${shareableLink}`),
+
+  validateBaseline: (imageBase64) =>
+    apiRequest("/api/candidate/validate-baseline", {
+      method: "POST",
+      body: JSON.stringify({ imageBase64 }),
+    }),
+
+  calibrateGaze: (frames) =>
+    apiRequest("/api/candidate/calibrate-gaze", {
+      method: "POST",
+      body: JSON.stringify({ frames }),
+    }),
 
   startAttempt: (payload) =>
     apiRequest("/api/candidate/start-attempt", {
@@ -99,17 +120,21 @@ export const candidateApi = {
   saveAnswer: (attemptId, questionId, selectedOption) =>
     apiRequest("/api/candidate/answer", {
       method: "POST",
+      headers: candidateAuthHeader(),
       body: JSON.stringify({ attemptId, questionId, selectedOption }),
     }),
 
   submitTest: (attemptId) =>
     apiRequest("/api/candidate/submit", {
       method: "POST",
+      headers: candidateAuthHeader(),
       body: JSON.stringify({ attemptId }),
     }),
 
   getAttemptStatus: (attemptId) =>
-    apiRequest(`/api/candidate/attempt/${attemptId}`),
+    apiRequest(`/api/candidate/attempt/${attemptId}`, {
+      headers: candidateAuthHeader(),
+    }),
 };
 
 // ----------------------------------------------------

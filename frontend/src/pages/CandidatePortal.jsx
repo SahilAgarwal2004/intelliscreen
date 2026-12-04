@@ -1,8 +1,7 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
   Shield,
   Camera,
-  Mic,
   AlertCircle,
   ArrowRight,
   CheckCircle2,
@@ -20,6 +19,45 @@ const STEP_CAMERA  = 3;   // Grant camera + capture photo
 const STEP_CONFIRM = 4;   // "Is this you?" confirmation
 const STEP_READY   = 5;   // About to start (submit happens here)
 
+const StepIndicator = ({ step }) => (
+  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "28px" }}>
+    {[
+      { n: 1, label: "Code"    },
+      { n: 2, label: "Info"    },
+      { n: 3, label: "Camera"  },
+      { n: 4, label: "Confirm" },
+      { n: 5, label: "Start"   },
+    ].map(({ n, label }, i, arr) => (
+      <React.Fragment key={n}>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+          <div style={{
+            width: "32px", height: "32px", borderRadius: "50%",
+            display: "flex", alignItems: "center", justifyContent: "center",
+            fontSize: "0.8rem", fontWeight: 700,
+            background: step === n
+              ? "linear-gradient(135deg, #7c3aed, #c026d3)"
+              : step > n ? "rgba(52,211,153,0.25)" : "rgba(255,255,255,0.08)",
+            border: step === n ? "none" : step > n ? "1px solid #34d399" : "1px solid rgba(255,255,255,0.15)",
+            color: step === n ? "#fff" : step > n ? "#34d399" : "var(--text-muted)",
+          }}>
+            {step > n ? "✓" : n}
+          </div>
+          <span style={{ fontSize: "0.68rem", color: step >= n ? "var(--text-secondary)" : "var(--text-muted)" }}>
+            {label}
+          </span>
+        </div>
+        {i < arr.length - 1 && (
+          <div style={{
+            flex: 1, height: "1px", maxWidth: "40px",
+            background: step > n ? "rgba(52,211,153,0.4)" : "rgba(255,255,255,0.1)",
+            marginBottom: "18px",
+          }} />
+        )}
+      </React.Fragment>
+    ))}
+  </div>
+);
+
 export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
   const [step, setStep] = useState(STEP_CODE);
 
@@ -35,17 +73,30 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
   // Step 3 state
   const [cameraGranted,  setCameraGranted]  = useState(false);
   const [micGranted,     setMicGranted]     = useState(false);
-  const [captureState,   setCaptureState]   = useState("idle"); // idle | capturing | captured | failed
+  const [captureState,   setCaptureState]   = useState("idle"); // idle | validating | capturing | captured | failed
   const [baselinePhoto,  setBaselinePhoto]  = useState(null);
+  const [baselineStatus, setBaselineStatus] = useState({
+    valid: false,
+    code: "IDLE",
+    message: "Position your face within the frame.",
+  });
 
-  // Step 4 state
+  // Step 4 & 5 state
   const [photoConfirmed, setPhotoConfirmed] = useState(false);
+  const [calibrationFrames, setCalibrationFrames] = useState([]);
+  const [calibrationStatus, setCalibrationStatus] = useState({
+    state: "idle", // idle | calibrating | ready | fallback
+    message: "Look naturally at the screen to calibrate gaze tolerance.",
+  });
 
   const [error,   setError]   = useState("");
   const [loading, setLoading] = useState(false);
 
   const previewVideoRef = useRef(null);
+  const calibrationVideoRef = useRef(null);
   const mediaStreamRef  = useRef(null);
+  const stableValidCountRef = useRef(0);
+  const captureInFlightRef = useRef(false);
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -61,7 +112,7 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
 
   // ── Step 1: Load test ─────────────────────────────────────────────────────
 
-  const fetchTestDetails = async (code) => {
+  const fetchTestDetails = useCallback(async (code) => {
     const cleanCode = extractCode(code);
     if (!cleanCode) return;
     setError("");
@@ -78,13 +129,14 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (initialShareableLink) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       fetchTestDetails(initialShareableLink);
     }
-  }, [initialShareableLink]);
+  }, [initialShareableLink, fetchTestDetails]);
 
   // Re-attach media stream when returning to the Camera step
   useEffect(() => {
@@ -95,6 +147,16 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
       }
     }
   }, [step]);
+
+  // Release check-in camera/mic stream on unmount before ExamSession mounts ProctorCamera
+  useEffect(() => {
+    return () => {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+      }
+    };
+  }, []);
 
   // ── Step 2 → 3 ───────────────────────────────────────────────────────────
 
@@ -110,6 +172,175 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
 
   // ── Step 3: Camera permission + photo capture ─────────────────────────────
 
+  const captureFromVideo = useCallback((video) => {
+    if (!video || video.videoWidth === 0 || video.videoHeight === 0) {
+      return null;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = 640;
+    canvas.height = 480;
+    const ctx = canvas.getContext("2d");
+    // Capture in raw camera orientation so baseline metrics match ProctorCamera frames
+    ctx.drawImage(video, 0, 0, 640, 480);
+    return canvas.toDataURL("image/jpeg", 0.88);
+  }, []);
+
+  const captureSnapshotDataUrl = useCallback(
+    () => captureFromVideo(previewVideoRef.current),
+    [captureFromVideo]
+  );
+
+  const captureAndValidatePhoto = useCallback(async ({ isAuto = false } = {}) => {
+    if (captureInFlightRef.current) return false;
+    const snapshot = captureSnapshotDataUrl();
+    if (!snapshot) {
+      setCaptureState("failed");
+      setBaselineStatus({
+        valid: false,
+        code: "CAMERA_NOT_READY",
+        message: "Camera feed is initializing. Please wait a moment and try again.",
+      });
+      return false;
+    }
+
+    captureInFlightRef.current = true;
+    setCaptureState("capturing");
+    if (!isAuto) setError("");
+
+    try {
+      const res = await candidateApi.validateBaseline(snapshot);
+      const validation = res?.data;
+      if (validation?.valid) {
+        setBaselinePhoto(snapshot);
+        setPhotoConfirmed(false);
+        setCaptureState("captured");
+        setBaselineStatus({
+          valid: true,
+          code: "VALID",
+          message: "Identity baseline photo verified and captured.",
+        });
+        setError("");
+        return true;
+      }
+
+      stableValidCountRef.current = 0;
+      setBaselinePhoto(null);
+      setPhotoConfirmed(false);
+      setCaptureState("failed");
+      const rejectMsg =
+        validation?.message || "Face not clearly visible. Please remove any obstructions.";
+      setBaselineStatus({
+        valid: false,
+        code: validation?.code || "INVALID_BASELINE",
+        message: rejectMsg,
+      });
+      if (!isAuto) setError(rejectMsg);
+      return false;
+    } catch (err) {
+      stableValidCountRef.current = 0;
+      setBaselinePhoto(null);
+      setPhotoConfirmed(false);
+      setCaptureState("failed");
+      const errMsg = err.message || "Unable to verify identity photo with AI proctoring service.";
+      setBaselineStatus({
+        valid: false,
+        code: "VALIDATION_ERROR",
+        message: errMsg,
+      });
+      if (!isAuto) setError(errMsg);
+      return false;
+    } finally {
+      captureInFlightRef.current = false;
+    }
+  }, [captureSnapshotDataUrl]);
+
+  // Live preview validation loop (~1.5 FPS) with 2-frame stability window before auto-capture
+  useEffect(() => {
+    if (step !== STEP_CAMERA || !cameraGranted || captureState === "captured") {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let timerId = null;
+
+    const scheduleNext = (delayMs) => {
+      if (!cancelled) {
+        timerId = setTimeout(runCheck, delayMs);
+      }
+    };
+
+    const runCheck = async () => {
+      if (cancelled) return;
+      if (captureInFlightRef.current) {
+        scheduleNext(500);
+        return;
+      }
+
+      const frameDataUrl = captureSnapshotDataUrl();
+      if (!frameDataUrl) {
+        setBaselineStatus({
+          valid: false,
+          code: "CAMERA_NOT_READY",
+          message: "Position your face within the frame.",
+        });
+        scheduleNext(450);
+        return;
+      }
+
+      try {
+        const res = await candidateApi.validateBaseline(frameDataUrl);
+        if (cancelled) return;
+        const validation = res?.data;
+
+        if (validation?.valid) {
+          stableValidCountRef.current += 1;
+          setCaptureState((prev) => (prev === "captured" ? prev : "validating"));
+          if (stableValidCountRef.current >= 2) {
+            setBaselineStatus({
+              valid: true,
+              code: "CAPTURING",
+              message: "Face verified. Capturing baseline photo...",
+            });
+            const ok = await captureAndValidatePhoto({ isAuto: true });
+            if (ok || cancelled) return;
+          } else {
+            setBaselineStatus({
+              valid: true,
+              code: "HOLD_STEADY",
+              message: "Face detected clearly. Hold steady for capture...",
+            });
+          }
+        } else {
+          stableValidCountRef.current = 0;
+          setCaptureState((prev) => (prev === "captured" ? prev : "validating"));
+          setBaselineStatus({
+            valid: false,
+            code: validation?.code || "INVALID_BASELINE",
+            message: validation?.message || "Position your face within the frame.",
+          });
+        }
+      } catch (err) {
+        if (cancelled) return;
+        stableValidCountRef.current = 0;
+        setBaselineStatus({
+          valid: false,
+          code: "VALIDATION_UNAVAILABLE",
+          message: err.message || "Waiting for AI face verification service...",
+        });
+      }
+
+      scheduleNext(600);
+    };
+
+    stableValidCountRef.current = 0;
+    timerId = setTimeout(runCheck, 500);
+
+    return () => {
+      cancelled = true;
+      if (timerId) clearTimeout(timerId);
+    };
+  }, [step, cameraGranted, captureState, captureSnapshotDataUrl, captureAndValidatePhoto]);
+
   const requestMediaPermissions = async () => {
     setError("");
     try {
@@ -122,10 +353,17 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
         previewVideoRef.current.srcObject = stream;
         previewVideoRef.current.play().catch(() => {});
       }
+      stableValidCountRef.current = 0;
+      setBaselinePhoto(null);
+      setPhotoConfirmed(false);
+      setCaptureState("validating");
+      setBaselineStatus({
+        valid: false,
+        code: "CHECKING",
+        message: "Checking camera frame...",
+      });
       setCameraGranted(true);
       setMicGranted(true);
-      // Auto-capture after exposure settles
-      setTimeout(() => capturePhoto(), 900);
     } catch (err) {
       console.error("Media permission error:", err);
       setError(
@@ -135,35 +373,28 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
   };
 
   const capturePhoto = () => {
-    if (!previewVideoRef.current) return;
-    const video = previewVideoRef.current;
-    if (video.videoWidth === 0 || video.videoHeight === 0) {
-      setCaptureState("failed");
-      return;
-    }
-    setCaptureState("capturing");
-    const canvas = document.createElement("canvas");
-    canvas.width  = 640;
-    canvas.height = 480;
-    const ctx = canvas.getContext("2d");
-    // Mirror the capture to match what the candidate sees (natural selfie orientation)
-    ctx.translate(640, 0);
-    ctx.scale(-1, 1);
-    ctx.drawImage(video, 0, 0, 640, 480);
-    const photo = canvas.toDataURL("image/jpeg", 0.88);
-    setBaselinePhoto(photo);
-    setPhotoConfirmed(false);
-    setCaptureState("captured");
+    captureAndValidatePhoto({ isAuto: false });
   };
 
   const retakePhoto = () => {
+    setError("");
+    stableValidCountRef.current = 0;
     setBaselinePhoto(null);
     setPhotoConfirmed(false);
-    setCaptureState("idle");
-    setTimeout(() => capturePhoto(), 400);
+    setCaptureState("validating");
+    setBaselineStatus({
+      valid: false,
+      code: "RETRY",
+      message: "Position your face within the frame.",
+    });
   };
 
   const proceedToConfirm = () => {
+    if (captureState !== "captured" || !baselinePhoto) {
+      setError(baselineStatus.message || "Please capture a valid identity photo before continuing.");
+      return;
+    }
+    setError("");
     setStep(STEP_CONFIRM);
   };
 
@@ -175,12 +406,86 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
   };
 
   const handleRetakeFromConfirm = () => {
+    setError("");
+    stableValidCountRef.current = 0;
     setBaselinePhoto(null);
     setPhotoConfirmed(false);
-    setCaptureState("idle");
+    setCaptureState("validating");
+    setBaselineStatus({
+      valid: false,
+      code: "RETRY",
+      message: "Position your face within the frame.",
+    });
     setStep(STEP_CAMERA);
-    setTimeout(() => capturePhoto(), 800);
   };
+
+  // Step 5 lightweight multi-frame screen-viewing gaze calibration
+  const runScreenGazeCalibration = useCallback(async () => {
+    const stream = mediaStreamRef.current;
+    const video = calibrationVideoRef.current;
+    if (!stream || !video || !cameraGranted) {
+      setCalibrationStatus({
+        state: "fallback",
+        message: "Using confirmed baseline photo for screen gaze reference.",
+      });
+      return;
+    }
+
+    if (video.srcObject !== stream) {
+      video.srcObject = stream;
+    }
+    video.play().catch(() => {});
+
+    setCalibrationStatus({
+      state: "calibrating",
+      message: "Look naturally at the screen to calibrate your viewing angle...",
+    });
+
+    const sampled = [];
+    for (let i = 0; i < 4; i += 1) {
+      await new Promise((r) => setTimeout(r, i === 0 ? 250 : 300));
+      const snap = captureFromVideo(calibrationVideoRef.current);
+      if (snap) sampled.push(snap);
+    }
+
+    if (sampled.length === 0) {
+      setCalibrationStatus({
+        state: "fallback",
+        message: "Using confirmed baseline photo for screen gaze reference.",
+      });
+      return;
+    }
+
+    setCalibrationFrames(sampled);
+    try {
+      const calRes = await candidateApi.calibrateGaze(sampled);
+      const data = calRes?.data;
+      if (data?.calibrated) {
+        setCalibrationStatus({
+          state: "ready",
+          message: `Screen gaze calibrated (${data.samples_used} samples).`,
+        });
+      } else {
+        setCalibrationStatus({
+          state: "fallback",
+          message: "Using baseline photo reference (look straight ahead if you recalibrate).",
+        });
+      }
+    } catch {
+      setCalibrationStatus({
+        state: "fallback",
+        message: "Using confirmed baseline photo for screen gaze reference.",
+      });
+    }
+  }, [cameraGranted, captureFromVideo]);
+
+  useEffect(() => {
+    if (step !== STEP_READY) return undefined;
+    const timer = setTimeout(() => {
+      runScreenGazeCalibration();
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [step, runScreenGazeCalibration]);
 
   // ── Step 5: Start exam ────────────────────────────────────────────────────
 
@@ -195,74 +500,49 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
       setError("Webcam and microphone access are strictly required for proctoring.");
       return;
     }
-    if (!photoConfirmed) {
-      setError("Please confirm your identity photo before starting.");
+    if (!photoConfirmed || !baselinePhoto) {
+      setError("Please capture and confirm a valid identity photo before starting.");
       return;
     }
 
     setLoading(true);
     setError("");
     try {
-      if (document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      }
       const res = await candidateApi.startAttempt({
         shareableLink: cleanCode,
         name:          candidateName.trim(),
         email:         candidateEmail.trim(),
         phone:         candidatePhone.trim() || undefined,
-        baselinePhoto: baselinePhoto || undefined,
+        baselinePhoto,
+        calibrationFrames: calibrationFrames.length > 0 ? calibrationFrames : undefined,
       });
       if (res.success) {
+        if (document.documentElement.requestFullscreen) {
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
         onStartExam(res.data);
       }
     } catch (err) {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
       setError(err.message || "Failed to start assessment attempt");
+      if (err.status === 422) {
+        stableValidCountRef.current = 0;
+        setBaselinePhoto(null);
+        setPhotoConfirmed(false);
+        setCaptureState("failed");
+        setBaselineStatus({
+          valid: false,
+          code: "INVALID_BASELINE",
+          message: err.message || "Invalid baseline photo. Please capture a clear face photo.",
+        });
+        setStep(STEP_CAMERA);
+      }
     } finally {
       setLoading(false);
     }
   };
-
-  // ── Shared header ─────────────────────────────────────────────────────────
-
-  const StepIndicator = () => (
-    <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "28px" }}>
-      {[
-        { n: 1, label: "Code"    },
-        { n: 2, label: "Info"    },
-        { n: 3, label: "Camera"  },
-        { n: 4, label: "Confirm" },
-        { n: 5, label: "Start"   },
-      ].map(({ n, label }, i, arr) => (
-        <React.Fragment key={n}>
-          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
-            <div style={{
-              width: "32px", height: "32px", borderRadius: "50%",
-              display: "flex", alignItems: "center", justifyContent: "center",
-              fontSize: "0.8rem", fontWeight: 700,
-              background: step === n
-                ? "linear-gradient(135deg, #7c3aed, #c026d3)"
-                : step > n ? "rgba(52,211,153,0.25)" : "rgba(255,255,255,0.08)",
-              border: step === n ? "none" : step > n ? "1px solid #34d399" : "1px solid rgba(255,255,255,0.15)",
-              color: step === n ? "#fff" : step > n ? "#34d399" : "var(--text-muted)",
-            }}>
-              {step > n ? "✓" : n}
-            </div>
-            <span style={{ fontSize: "0.68rem", color: step >= n ? "var(--text-secondary)" : "var(--text-muted)" }}>
-              {label}
-            </span>
-          </div>
-          {i < arr.length - 1 && (
-            <div style={{
-              flex: 1, height: "1px", maxWidth: "40px",
-              background: step > n ? "rgba(52,211,153,0.4)" : "rgba(255,255,255,0.1)",
-              marginBottom: "18px",
-            }} />
-          )}
-        </React.Fragment>
-      ))}
-    </div>
-  );
 
   // ── Render ────────────────────────────────────────────────────────────────
 
@@ -287,7 +567,7 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
         </p>
       </div>
 
-      <StepIndicator />
+      <StepIndicator step={step} />
 
       {/* Global error */}
       {error && (
@@ -430,9 +710,32 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
                   }}>
                     <div style={{
                       width: "42%", aspectRatio: "3/4",
-                      border: "2px dashed rgba(124,58,237,0.55)",
+                      border: `2px dashed ${baselineStatus.valid ? "#34d399" : "rgba(245, 158, 11, 0.75)"}`,
                       borderRadius: "50%",
                     }} />
+                  </div>
+                )}
+
+                {/* Real-time pre-capture validation feedback banner */}
+                {cameraGranted && captureState !== "captured" && (
+                  <div
+                    data-testid="baseline-feedback"
+                    style={{
+                      position: "absolute",
+                      bottom: "10px",
+                      left: "10px",
+                      right: "10px",
+                      background: baselineStatus.valid ? "rgba(16, 185, 129, 0.9)" : "rgba(18, 18, 18, 0.88)",
+                      border: `1px solid ${baselineStatus.valid ? "#34d399" : "rgba(245, 158, 11, 0.7)"}`,
+                      color: baselineStatus.valid ? "#fff" : "#fde68a",
+                      fontSize: "0.75rem",
+                      fontWeight: 600,
+                      padding: "6px 10px",
+                      borderRadius: "var(--radius-sm)",
+                      textAlign: "center",
+                    }}
+                  >
+                    {baselineStatus.message}
                   </div>
                 )}
 
@@ -504,7 +807,7 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
                   <button type="button" onClick={capturePhoto} disabled={captureState === "capturing"}
                     className="btn-secondary"
                     style={{ width: "100%", padding: "8px", fontSize: "0.82rem" }}>
-                    {captureState === "capturing" ? "Capturing…" : "Capture Photo"}
+                    {captureState === "capturing" ? "Verifying Photo…" : "Capture Photo"}
                   </button>
                 )}
 
@@ -556,7 +859,7 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
                 <img
                   src={baselinePhoto}
                   alt="Reference photo"
-                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                  style={{ width: "100%", height: "100%", objectFit: "cover", transform: "scaleX(-1)" }}
                 />
                 <div style={{
                   position: "absolute", bottom: "6px", left: "50%", transform: "translateX(-50%)",
@@ -600,6 +903,7 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
       {/* ── STEP 5: Ready to start ───────────────────────────────────────── */}
       {step === STEP_READY && (
         <form onSubmit={handleStartExam} style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+          <video ref={calibrationVideoRef} muted playsInline style={{ display: "none" }} />
           <div className="glass-panel" style={{ padding: "28px", background: "#1a1a1a" }}>
             <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "16px" }}>
               <div style={{
@@ -617,6 +921,39 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
                   Your identity has been captured and verified. The exam will begin in fullscreen mode.
                 </p>
               </div>
+            </div>
+
+            {/* Screen-viewing gaze calibration status */}
+            <div style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              padding: "10px 14px",
+              marginBottom: "12px",
+              borderRadius: "var(--radius-sm)",
+              background: calibrationStatus.state === "ready"
+                ? "rgba(52,211,153,0.08)"
+                : "rgba(124,58,237,0.08)",
+              border: `1px solid ${
+                calibrationStatus.state === "ready"
+                  ? "rgba(52,211,153,0.28)"
+                  : "rgba(124,58,237,0.25)"
+              }`,
+              fontSize: "0.8rem",
+              color: "#e5e5e5",
+            }}>
+              <span>{calibrationStatus.message}</span>
+              <button
+                type="button"
+                onClick={runScreenGazeCalibration}
+                disabled={calibrationStatus.state === "calibrating"}
+                className="btn-secondary"
+                style={{ padding: "5px 10px", fontSize: "0.74rem", whiteSpace: "nowrap" }}
+              >
+                <RefreshCw size={12} style={{ marginRight: "4px" }} />
+                {calibrationStatus.state === "calibrating" ? "Calibrating…" : "Recalibrate Gaze"}
+              </button>
             </div>
 
             {/* Summary */}

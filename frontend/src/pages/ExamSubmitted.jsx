@@ -1,4 +1,3 @@
-import React from "react";
 import { CheckCircle2, ArrowRight } from "lucide-react";
 
 export const ExamSubmitted = ({ result, onHome }) => {

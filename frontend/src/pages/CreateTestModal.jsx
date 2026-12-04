@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { X, Plus, Trash2, CheckCircle2, Clock, Award } from "lucide-react";
+import { useState } from "react";
+import { X, Plus, Trash2 } from "lucide-react";
 import { testApi } from "../api/client";
 
 export const CreateTestModal = ({ onClose, onSuccess }) => {

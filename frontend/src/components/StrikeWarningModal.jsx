@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from "react";
-import { AlertTriangle, ShieldAlert, CheckCircle } from "lucide-react";
+import { useState, useEffect } from "react";
+import { ShieldAlert } from "lucide-react";
 
 export const StrikeWarningModal = ({ warning, onAcknowledge }) => {
   const [countdown, setCountdown] = useState(5);
@@ -22,7 +22,7 @@ export const StrikeWarningModal = ({ warning, onAcknowledge }) => {
         osc.start();
         osc.stop(audioCtx.currentTime + 0.35);
       }
-    } catch (_) {}
+    } catch { /* ignore audio context restrictions */ }
   }, []);
 
   useEffect(() => {

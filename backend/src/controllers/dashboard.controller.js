@@ -32,11 +32,18 @@ export const getTestAttempts = asyncHandler(async (req, res) => {
     attempts.map(async (att) => {
       const session = await ProctoringSession.findOne({
         attemptId: att._id,
-      }).lean();
+      })
+        .select("-baselinePhoto")
+        .lean();
 
-      const anomalyCount = await AnomalyLog.countDocuments({
-        attemptId: att._id,
-      });
+      const attemptLogs = await AnomalyLog.find({ attemptId: att._id })
+        .select("strikeIssued metadata")
+        .lean();
+      const anomalyCount = attemptLogs.length;
+      const rawAnomalyDetections = attemptLogs.reduce(
+        (sum, log) => sum + (log.metadata?.occurrences || 1),
+        0
+      );
 
       const percentage =
         att.totalMarks > 0
@@ -49,6 +56,7 @@ export const getTestAttempts = asyncHandler(async (req, res) => {
         strikes: session?.strikes || 0,
         sessionStatus: session?.status || "unknown",
         anomalyCount,
+        rawAnomalyDetections,
       };
     })
   );
@@ -127,7 +135,9 @@ export const getAttemptDetails = asyncHandler(async (req, res) => {
 
   const session = await ProctoringSession.findOne({
     attemptId: attempt._id,
-  }).lean();
+  })
+    .select("-baselinePhoto")
+    .lean();
 
   return res.status(200).json(
     new ApiResponse(
@@ -191,16 +201,24 @@ export const getProctoringAudit = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Access denied: Test does not belong to you");
   }
 
-  const session = await ProctoringSession.findOne({ attemptId }).lean();
+  const session = await ProctoringSession.findOne({ attemptId })
+    .select("-baselinePhoto")
+    .lean();
   const anomalyLogs = await AnomalyLog.find({ attemptId })
     .sort({ detectedAt: 1 })
     .lean();
 
-  // Summary counts by anomaly type
+  // Summary counts distinguishing raw detections, consolidated events, suppressed cooldown events, and enforced strikes
   const anomalyStats = anomalyLogs.reduce((acc, log) => {
     acc[log.type] = (acc[log.type] || 0) + 1;
     return acc;
   }, {});
+  const rawDetections = anomalyLogs.reduce(
+    (sum, log) => sum + (log.metadata?.occurrences || 1),
+    0
+  );
+  const suppressedEvents = anomalyLogs.filter((log) => !log.strikeIssued).length;
+  const enforcedLogsCount = anomalyLogs.filter((log) => Boolean(log.strikeIssued)).length;
 
   return res.status(200).json(
     new ApiResponse(
@@ -220,7 +238,12 @@ export const getProctoringAudit = asyncHandler(async (req, res) => {
         },
         anomalySummary: {
           totalViolations: anomalyLogs.length,
+          confirmedEvents: anomalyLogs.length,
+          rawDetections,
+          suppressedEvents,
+          enforcedLogsCount,
           strikesIssued: session?.strikes || 0,
+          enforcedStrikes: session?.strikes || 0,
           byType: anomalyStats,
         },
         logs: anomalyLogs,
