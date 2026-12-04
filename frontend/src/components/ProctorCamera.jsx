@@ -15,6 +15,12 @@ export const ProctorCamera = ({
   const mediaRecorderRef = useRef(null);
   const [streamActive, setStreamActive] = useState(false);
   const [audioLevel, setAudioLevel] = useState(0);
+  const audioLevelRef = useRef(0);
+  const socketRef = useRef(socket);
+
+  useEffect(() => {
+    socketRef.current = socket;
+  }, [socket]);
 
   useEffect(() => {
     let stream = null;
@@ -22,6 +28,7 @@ export const ProctorCamera = ({
     let audioContext = null;
     let analyser = null;
     let animFrame = null;
+    let isCapturingAudio = true;
 
     const startMediaCapture = async () => {
       try {
@@ -52,7 +59,9 @@ export const ProctorCamera = ({
               sum += dataArray[i];
             }
             const average = sum / dataArray.length;
-            setAudioLevel(Math.min(100, Math.round((average / 128) * 100)));
+            const currentVol = Math.min(100, Math.round((average / 128) * 100));
+            setAudioLevel(currentVol);
+            audioLevelRef.current = currentVol;
             animFrame = requestAnimationFrame(updateVolume);
           };
           updateVolume();
@@ -60,28 +69,64 @@ export const ProctorCamera = ({
           console.warn("Audio meter setup skipped:", audioErr);
         }
 
-        // Setup Audio Chunks via MediaRecorder (every 2.5s)
+        // Setup Independent Audio Slices (every 2.5s with complete standalone headers)
         try {
-          const recorder = new MediaRecorder(stream, { mimeType: "audio/webm" });
-          mediaRecorderRef.current = recorder;
+          const supportedTypes = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg", ""];
+          let selectedMimeType = "";
+          for (const t of supportedTypes) {
+            if (!t || (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(t))) {
+              selectedMimeType = t;
+              break;
+            }
+          }
 
-          recorder.ondataavailable = async (e) => {
-            if (e.data && e.data.size > 0 && socket && socket.connected) {
-              const reader = new FileReader();
-              reader.onloadend = () => {
-                const base64Audio = reader.result.split(",")[1];
-                socket.emit("audio_chunk", {
-                  attemptId,
-                  sessionId,
-                  audioBase64: base64Audio,
-                  timestamp: Date.now(),
-                });
+          const audioTracks = stream.getAudioTracks();
+          const audioStream = audioTracks.length > 0 ? new MediaStream(audioTracks) : null;
+
+          const recordNextSlice = () => {
+            if (!isCapturingAudio || !audioStream || audioStream.getAudioTracks().length === 0) return;
+            try {
+              const rec = selectedMimeType
+                ? new MediaRecorder(audioStream, { mimeType: selectedMimeType })
+                : new MediaRecorder(audioStream);
+              mediaRecorderRef.current = rec;
+
+              rec.ondataavailable = (e) => {
+                const liveSocket = socketRef.current;
+                if (e.data && e.data.size > 0 && liveSocket && liveSocket.connected) {
+                  const reader = new FileReader();
+                  reader.onloadend = () => {
+                    const base64Audio = reader.result.split(",")[1];
+                    liveSocket.emit("audio_chunk", {
+                      attemptId,
+                      sessionId,
+                      audioBase64: base64Audio,
+                      audioLevel: audioLevelRef.current,
+                      timestamp: Date.now(),
+                    });
+                  };
+                  reader.readAsDataURL(e.data);
+                }
               };
-              reader.readAsDataURL(e.data);
+
+              rec.start();
+              setTimeout(() => {
+                if (rec.state === "recording") {
+                  try { rec.stop(); } catch (_) {}
+                }
+                if (isCapturingAudio) {
+                  recordNextSlice();
+                }
+              }, 2500);
+            } catch (recErr) {
+              console.warn("MediaRecorder slice error:", recErr);
+              if (isCapturingAudio) {
+                setTimeout(recordNextSlice, 2500);
+              }
             }
           };
 
-          recorder.start(2500); // 2.5s slices
+          recordNextSlice();
         } catch (recErr) {
           console.warn("MediaRecorder audio slice init error:", recErr);
         }
@@ -89,7 +134,8 @@ export const ProctorCamera = ({
         // Setup Canvas Snapshot Interval (2.0 FPS = every 500ms at 640x480)
         let frameIndex = 0;
         frameInterval = setInterval(() => {
-          if (!videoRef.current || !canvasRef.current || !socket || !socket.connected) return;
+          const liveSocket = socketRef.current;
+          if (!videoRef.current || !canvasRef.current || !liveSocket || !liveSocket.connected) return;
 
           const video = videoRef.current;
           const canvas = canvasRef.current;
@@ -103,7 +149,7 @@ export const ProctorCamera = ({
             // Compress to JPEG 0.65 quality for crisp eye landmarks and object edge detection
             const frameBase64 = canvas.toDataURL("image/jpeg", 0.65);
 
-            socket.emit("media_frame", {
+            liveSocket.emit("media_frame", {
               attemptId,
               sessionId,
               frameBase64,
@@ -121,6 +167,7 @@ export const ProctorCamera = ({
     startMediaCapture();
 
     return () => {
+      isCapturingAudio = false;
       if (frameInterval) clearInterval(frameInterval);
       if (animFrame) cancelAnimationFrame(animFrame);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
@@ -255,7 +302,7 @@ export const ProctorCamera = ({
 
         {/* Mic Sensor VU Meter */}
         <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-          <Mic size={13} color={audioLevel > 30 ? "var(--warning)" : "var(--success)"} />
+          <Mic size={13} color={audioLevel > 24 ? "var(--danger)" : audioLevel > 12 ? "var(--warning)" : "var(--success)"} />
           <div style={{
             width: "36px",
             height: "6px",
@@ -266,7 +313,7 @@ export const ProctorCamera = ({
             <div style={{
               width: `${audioLevel}%`,
               height: "100%",
-              background: audioLevel > 50 ? "var(--danger)" : audioLevel > 25 ? "var(--warning)" : "var(--success)",
+              background: audioLevel > 24 ? "var(--danger)" : audioLevel > 12 ? "var(--warning)" : "var(--success)",
               transition: "width 0.1s ease-out",
             }} />
           </div>

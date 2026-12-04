@@ -134,6 +134,10 @@ class EventType(str, Enum):
     PHONE_DETECTED = "PHONE_DETECTED"
     HEAD_TURN = "HEAD_TURN"
     POSSIBLE_ABSENCE = "POSSIBLE_ABSENCE"
+    SPEAKING_DETECTED = "SPEAKING_DETECTED"
+    WHISPERING_DETECTED = "WHISPERING_DETECTED"
+    SECONDARY_VOICE = "SECONDARY_VOICE"
+    EXCESSIVE_NOISE = "EXCESSIVE_NOISE"
 
 
 class BehaviorEvent(BaseModel):
@@ -164,6 +168,20 @@ class BehaviorEvent(BaseModel):
 # ============================================================================
 # 3. Audio & Semantic NLP Schemas
 # ============================================================================
+
+class AudioObservation(BaseModel):
+    """Structured perception output for an ingested audio chunk."""
+
+    timestamp_ms: float = Field(ge=0.0, description="Session elapsed time in milliseconds.")
+    duration_sec: float = Field(default=2.5, ge=0.0)
+    speech_detected: bool = Field(default=False, description="True if human speech or whisper was detected.")
+    speech_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    loud_noise_detected: bool = Field(default=False, description="True if unexpected acoustic energy spike occurred.")
+    whisper_detected: bool = Field(default=False, description="True if low-energy speech/whispering was detected.")
+    rms_dbfs: float = Field(default=-60.0, description="Decibels relative to full scale.")
+    transcript: str = Field(default="", description="Transcribed spoken words if speech was present.")
+    keywords_matched: list[str] = Field(default_factory=list, description="Academic/cheating keywords detected.")
+
 
 class TranscriptSegment(BaseModel):
     """Transcribed speech segment with temporal bounds."""

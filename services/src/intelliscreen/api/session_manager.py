@@ -5,6 +5,7 @@ import threading
 import time
 import uuid
 
+from intelliscreen.audio.pipeline import AudioPipeline
 from intelliscreen.core.exceptions import SessionError
 from intelliscreen.core.logging import get_logger
 from intelliscreen.scoring.proctoring_scorer import ProctoringEvaluation, ProctoringScorer
@@ -25,6 +26,7 @@ class ActiveSession:
     temporal_engine: TemporalEventEngine = field(default_factory=TemporalEventEngine)
     scorer: ProctoringScorer = field(default_factory=ProctoringScorer)
     total_frames: int = 0
+    total_audio_chunks: int = 0
     test_incidents: list[str] = field(default_factory=list)
     latest_evaluation: ProctoringEvaluation | None = None
     baseline_photo: str | None = None
@@ -45,8 +47,9 @@ class SessionManager:
 
     def __init__(self) -> None:
         self._sessions: dict[str, ActiveSession] = {}
-        # Shared singleton vision pipeline for inference efficiency
+        # Shared singleton vision and audio pipelines for inference efficiency
         self.vision_pipeline = VisionPipeline()
+        self.audio_pipeline = AudioPipeline()
 
     @classmethod
     def get_instance(cls) -> "SessionManager":

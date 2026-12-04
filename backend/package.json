@@ -24,6 +24,7 @@
     "socket.io": "^4.8.4"
   },
   "devDependencies": {
+    "mongodb-memory-server": "^11.4.0",
     "nodemon": "^3.1.14",
     "socket.io-client": "^4.8.4"
   }

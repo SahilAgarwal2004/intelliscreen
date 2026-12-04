@@ -33,6 +33,14 @@ class FrameBase64Request(BaseModel):
     timestamp_ms: float = Field(default=0.0, ge=0.0, description="Session elapsed milliseconds.")
 
 
+class AudioBase64Request(BaseModel):
+    """JSON payload for posting base64 encoded audio chunks."""
+
+    audio_base64: str = Field(description="Base64-encoded audio slice (WebM/WAV).")
+    timestamp_ms: float = Field(default=0.0, ge=0.0, description="Session elapsed milliseconds.")
+    audio_level: float | None = Field(default=None, description="Client-side volume level (0-100).")
+
+
 class TestIncidentRequest(BaseModel):
     """Client-side exam event (e.g. tab-switch, fullscreen exit)."""
 
@@ -59,6 +67,28 @@ class RealtimeFrameResponse(BaseModel):
     severity: str
     is_malpractice_flagged: bool
     examinee_verified: bool = True
+    latency_ms: float
+
+
+class RealtimeAudioResponse(BaseModel):
+    """Per-chunk real-time audio perception and proctoring response."""
+
+    session_id: str
+    timestamp_ms: float
+    speech_detected: bool
+    speech_confidence: float
+    whisper_detected: bool
+    loud_noise_detected: bool
+    rms_dbfs: float
+    transcript: str = ""
+    keywords_matched: list[str] = Field(default_factory=list)
+    has_cheating_keywords: bool = False
+    active_events: list[str] = Field(default_factory=list)
+    instantaneous_suspicion_score: float = Field(ge=0.0, le=100.0)
+    severity: str
+    is_malpractice_flagged: bool
+    anomaly_type: str | None = None
+    message: str | None = None
     latency_ms: float
 
 

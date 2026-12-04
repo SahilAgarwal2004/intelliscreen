@@ -88,7 +88,39 @@ class ProctoringScorer:
             )
 
         # -------------------------------------------------------------
-        # 4. Multi-Signal Correlation (Compound Malpractice)
+        # 4. Audio & Vocal Communication Violations
+        # -------------------------------------------------------------
+        speaking_active = any(
+            e.event_type in (EventType.SPEAKING_DETECTED, EventType.SECONDARY_VOICE)
+            for e in active_events
+        )
+        whisper_active = any(
+            e.event_type == EventType.WHISPERING_DETECTED for e in active_events
+        )
+
+        if window_summary.speech_detected_ratio > 0.0 or speaking_active:
+            speech_penalty = min(85.0, 65.0 + window_summary.speech_detected_ratio * 30.0)
+            score += speech_penalty
+            contributing_factors.append(
+                f"Unauthorized human speech detected in candidate room (vocal ratio: {window_summary.speech_detected_ratio:.1%})"
+            )
+        elif window_summary.whisper_detected_ratio > 0.0 or whisper_active:
+            score += 55.0
+            contributing_factors.append(
+                "Subdued whispering or low-amplitude vocalization detected"
+            )
+        elif window_summary.noise_anomaly_ratio > 0.15:
+            score += 20.0
+            contributing_factors.append(
+                "Persistent excessive acoustic noise or commotion in background"
+            )
+        elif window_summary.noise_anomaly_ratio > 0.0:
+            mitigating_factors.append(
+                "Brief isolated acoustic spike classified as benign non-verbal environmental noise"
+            )
+
+        # -------------------------------------------------------------
+        # 5. Multimodal Signal Correlation (Compound Malpractice)
         # -------------------------------------------------------------
         # Compound: Phone visible + Looking Downward
         looking_down = any(e.event_type == EventType.LOOKING_DOWN for e in active_events)
@@ -98,8 +130,26 @@ class ProctoringScorer:
                 "High-confidence correlated malpractice: simultaneous downward gaze with phone presence"
             )
 
+        # Compound: Looking Away + Speaking / Whispering
+        if window_summary.gaze_deviation_ratio > 0.08 and (
+            window_summary.speech_detected_ratio > 0.0 or speaking_active or whisper_active
+        ):
+            score += 25.0
+            contributing_factors.append(
+                "High-confidence correlated malpractice: speaking while looking off-screen (potential room collaboration)"
+            )
+
+        # Compound: Secondary Person + Speaking
+        if window_summary.multiple_faces_ratio > 0.0 and (
+            window_summary.speech_detected_ratio > 0.0 or speaking_active
+        ):
+            score += 30.0
+            contributing_factors.append(
+                "Critical compound malpractice: simultaneous secondary individual presence with verbal communication"
+            )
+
         # -------------------------------------------------------------
-        # 5. Optional Exam Incidents (e.g. Tab Switching / Fullscreen Exit)
+        # 6. Optional Exam Incidents (e.g. Tab Switching / Fullscreen Exit)
         # -------------------------------------------------------------
         if test_incidents:
             for incident in test_incidents:

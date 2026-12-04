@@ -8,7 +8,9 @@ import numpy as np
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
 
 from intelliscreen.api.schemas import (
+    AudioBase64Request,
     FrameBase64Request,
+    RealtimeAudioResponse,
     RealtimeFrameResponse,
     SessionStartRequest,
     SessionStartResponse,
@@ -132,6 +134,91 @@ def process_frame_base64(
         raw_bytes=raw_bytes,
         frame_index=req.frame_index,
         timestamp_ms=req.timestamp_ms,
+    )
+
+
+@router.post("/sessions/{session_id}/audio-chunk", response_model=RealtimeAudioResponse)
+def process_audio_chunk(
+    session_id: str,
+    req: AudioBase64Request,
+) -> RealtimeAudioResponse:
+    """Ingest base64-encoded audio chunk, run VAD and acoustic analysis, and evaluate suspicion."""
+    session = manager.get_or_create_session(session_id)
+    session.total_audio_chunks += 1
+
+    try:
+        pipeline_res = manager.audio_pipeline.process_base64(
+            req.audio_base64, timestamp_ms=req.timestamp_ms
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Audio processing error: {exc}"
+        ) from exc
+
+    # Ingest AudioObservation into Temporal Engine
+    audio_obs = pipeline_res.audio_observation
+    new_events = session.temporal_engine.process_audio_observation(audio_obs)
+    active_events = session.temporal_engine.get_active_events()
+    window_summary = session.temporal_engine.get_window_summary(req.timestamp_ms / 1000.0)
+
+    # Evaluate suspicion score fused across vision and audio
+    evaluation = session.scorer.evaluate(
+        window_summary=window_summary,
+        active_events=active_events,
+        test_incidents=session.test_incidents,
+        timestamp=req.timestamp_ms / 1000.0,
+    )
+    session.latest_evaluation = evaluation
+
+    # Determine specific anomaly type & user-facing message for backend strike enforcement
+    is_malpractice = (
+        evaluation.is_malpractice_flagged
+        or pipeline_res.speech_detected
+        or pipeline_res.whisper_detected
+        or pipeline_res.has_cheating_keywords
+    )
+
+    anomaly_type = None
+    message = None
+    if is_malpractice:
+        if pipeline_res.has_cheating_keywords:
+            anomaly_type = "speaking_detected"
+            message = f"Cheating keywords detected in spoken audio: {', '.join(pipeline_res.keywords_matched)}"
+        elif pipeline_res.speech_detected:
+            anomaly_type = "speaking_detected"
+            message = "Candidate is speaking or unauthorized human voice was detected in the exam room"
+        elif pipeline_res.whisper_detected:
+            anomaly_type = "speaking_detected"
+            message = "Whispering or subdued vocal communication detected"
+        elif pipeline_res.loud_noise_detected:
+            anomaly_type = "audio_anomaly"
+            message = "Persistent excessive acoustic noise detected in candidate environment"
+        else:
+            anomaly_type = "audio_anomaly"
+            message = "Suspicious audio anomaly detected"
+
+    severity_val = evaluation.severity.value
+    if is_malpractice and severity_val == "low":
+        severity_val = "high" if pipeline_res.has_cheating_keywords else "medium"
+
+    return RealtimeAudioResponse(
+        session_id=session.session_id,
+        timestamp_ms=req.timestamp_ms,
+        speech_detected=pipeline_res.speech_detected,
+        speech_confidence=pipeline_res.vad_result.confidence,
+        whisper_detected=pipeline_res.whisper_detected,
+        loud_noise_detected=pipeline_res.loud_noise_detected,
+        rms_dbfs=pipeline_res.rms_dbfs,
+        transcript=pipeline_res.transcript,
+        keywords_matched=pipeline_res.keywords_matched,
+        has_cheating_keywords=pipeline_res.has_cheating_keywords,
+        active_events=[e.event_type.value for e in active_events],
+        instantaneous_suspicion_score=max(evaluation.score, 65.0 if is_malpractice else 0.0),
+        severity=severity_val,
+        is_malpractice_flagged=is_malpractice,
+        anomaly_type=anomaly_type,
+        message=message,
+        latency_ms=pipeline_res.latency_ms,
     )
 
 

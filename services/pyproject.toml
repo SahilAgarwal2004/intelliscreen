@@ -28,7 +28,11 @@ dependencies = [
     "torch>=2.0.0",
     "fastapi>=0.110.0",
     "uvicorn>=0.28.0",
-    "python-dotenv>=1.0.0"
+    "python-dotenv>=1.0.0",
+    "mediapipe>=0.10.11",
+    "ultralytics>=8.1.0",
+    "python-multipart>=0.0.9",
+    "av>=11.0.0"
 ]
 
 [project.optional-dependencies]
