@@ -485,4 +485,3 @@ class ExcessiveNoiseTracker(BaseConditionTracker):
             debounce_frames=debounce_frames,
             source="audio_engine",
         )
-

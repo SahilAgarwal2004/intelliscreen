@@ -79,26 +79,43 @@ class VoiceActivityDetector:
                 details={"reason": "audio below silence floor"},
             )
 
-        # 1. Try PyTorch Silero VAD if loaded
+        # 1. Try PyTorch Silero VAD if loaded (Silero v5 requires 512-sample windows at 16kHz)
         if self._torch_model is not None:
             try:
                 import torch
 
-                tensor = torch.from_numpy(audio.samples).float()
-                # Silero expects 16kHz audio in batches or 1D
-                speech_prob = float(self._torch_model(tensor, 16000).item())
-                is_speech = speech_prob >= self.confidence_threshold
-                is_whisper = is_speech and (self.whisper_min_dbfs <= audio.dbfs <= self.whisper_max_dbfs)
+                window_size = 512
+                samples = audio.samples
+                if len(samples) < window_size:
+                    samples = np.pad(samples, (0, window_size - len(samples)))
 
-                return VADResult(
-                    is_speech=is_speech,
-                    is_whisper=is_whisper,
-                    is_loud_noise=audio.is_loud_spike,
-                    confidence=round(speech_prob, 3),
-                    speech_ratio=round(speech_prob, 3),
-                    vad_backend="torch_silero",
-                    details={"speech_prob": speech_prob, "dbfs": audio.dbfs},
-                )
+                tensor = torch.from_numpy(samples).float()
+                if hasattr(self._torch_model, "reset_states"):
+                    self._torch_model.reset_states()
+
+                probs: list[float] = []
+                with torch.no_grad():
+                    for start in range(0, len(tensor) - window_size + 1, window_size):
+                        chunk = tensor[start : start + window_size]
+                        probs.append(float(self._torch_model(chunk, 16000).item()))
+
+                if probs:
+                    top_sorted = sorted(probs, reverse=True)
+                    # Require >= 2 active 32ms windows (~64ms) when chunk has multiple windows to suppress clicks
+                    speech_prob = top_sorted[1] if len(top_sorted) >= 2 else top_sorted[0]
+                    speech_ratio = sum(1 for p in probs if p >= self.confidence_threshold) / len(probs)
+                    is_speech = speech_prob >= self.confidence_threshold
+                    is_whisper = is_speech and (self.whisper_min_dbfs <= audio.dbfs <= self.whisper_max_dbfs)
+
+                    return VADResult(
+                        is_speech=is_speech,
+                        is_whisper=is_whisper,
+                        is_loud_noise=audio.is_loud_spike,
+                        confidence=round(speech_prob, 3),
+                        speech_ratio=round(speech_ratio, 3),
+                        vad_backend="torch_silero",
+                        details={"speech_prob": round(speech_prob, 3), "dbfs": audio.dbfs, "windows": len(probs)},
+                    )
             except Exception as e:
                 logger.debug(f"Silero inference failed, falling back to spectral VAD: {e}")
 
