@@ -86,15 +86,19 @@ def test_session_lifecycle_and_frame_ingestion():
 
 
 def test_invalid_session_returns_404():
-    """Verify invalid session ID returns 404 Not Found."""
+    """Verify invalid session ID returns 404 Not Found on summary, while frame ingestion auto-recovers."""
+    summary_resp = client.get("/api/v1/sessions/non-existent-session-id/summary")
+    assert summary_resp.status_code == 404
+
     with open(SAMPLE_FACE_PATH, "rb") as f:
         img_bytes = f.read()
 
     resp = client.post(
-        "/api/v1/sessions/non-existent-session-id/frame",
+        "/api/v1/sessions/auto-recovered-session-id/frame",
         files={"file": ("frame.jpg", img_bytes, "image/jpeg")},
     )
-    assert resp.status_code == 404
+    assert resp.status_code == 200
+    assert resp.json()["session_id"] == "auto-recovered-session-id"
 
 
 def test_empty_frame_returns_400():
@@ -107,3 +111,64 @@ def test_empty_frame_returns_400():
         files={"file": ("empty.jpg", b"", "image/jpeg")},
     )
     assert resp.status_code == 400
+
+
+def test_concurrent_sessions_and_reconnect_preservation():
+    """Regression test: concurrent CV/audio calls are thread-safe and reconnect preserves session state."""
+    import base64
+    import io
+    import wave
+    from concurrent.futures import ThreadPoolExecutor
+
+    import numpy as np
+
+    with open(SAMPLE_FACE_PATH, "rb") as f:
+        face_b64 = base64.b64encode(f.read()).decode("utf-8")
+
+    # Minimal 0.5s WAV audio payload
+    sr = 16000
+    samples = np.zeros(int(sr * 0.5), dtype=np.int16)
+    abuf = io.BytesIO()
+    with wave.open(abuf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(samples.tobytes())
+    audio_b64 = base64.b64encode(abuf.getvalue()).decode("utf-8")
+
+    s1 = client.post("/api/v1/sessions/start", json={"candidate_id": "conc_1", "baseline_photo": face_b64}).json()["session_id"]
+    s2 = client.post("/api/v1/sessions/start", json={"candidate_id": "conc_2", "baseline_photo": face_b64}).json()["session_id"]
+
+    def send_multimodal(sid: str):
+        statuses = []
+        for i in range(6):
+            r = client.post(
+                f"/api/v1/sessions/{sid}/frame-base64",
+                json={"image_base64": face_b64, "frame_index": i, "timestamp_ms": float(i * 500)},
+            )
+            statuses.append(r.status_code)
+            if i % 3 == 0:
+                ar = client.post(
+                    f"/api/v1/sessions/{sid}/audio-chunk",
+                    json={"audio_base64": audio_b64, "timestamp_ms": float(i * 500 + 100)},
+                )
+                statuses.append(ar.status_code)
+        return statuses
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        f1 = pool.submit(send_multimodal, s1)
+        f2 = pool.submit(send_multimodal, s2)
+        r1 = f1.result()
+        r2 = f2.result()
+
+    assert all(code == 200 for code in r1)
+    assert all(code == 200 for code in r2)
+
+    # Simulate page refresh / reconnect calling /sessions/start with same session_id
+    restart_resp = client.post(
+        "/api/v1/sessions/start",
+        json={"session_id": s1, "candidate_id": "conc_1", "baseline_photo": face_b64},
+    )
+    assert restart_resp.status_code == 201
+    summary = client.get(f"/api/v1/sessions/{s1}/summary").json()
+    assert summary["total_frames_processed"] == 6

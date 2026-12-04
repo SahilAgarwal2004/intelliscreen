@@ -382,3 +382,26 @@ class TestTemporalEventEngine:
         assert engine._total_observations_processed == 0
         assert len(engine.get_all_events()) == 0
         assert engine.get_window_summary().total_frames == 0
+
+    def test_interleaved_audio_and_video_monotonicity(self) -> None:
+        """Regression test: audio timestamps must not trigger video TemporalEngineError."""
+        from intelliscreen.core.schemas import AudioObservation
+
+        engine = TemporalEventEngine()
+        engine.process_observation(make_observation(frame_index=0, timestamp_ms=1000.0))
+
+        # Audio slice arrives ahead of the next video frame timestamp
+        audio_obs = AudioObservation(
+            timestamp_ms=2500.0,
+            duration_sec=2.5,
+            speech_detected=False,
+            speech_confidence=0.1,
+            loud_noise_detected=False,
+            whisper_detected=False,
+            rms_dbfs=-50.0,
+        )
+        engine.process_audio_observation(audio_obs)
+
+        # Video frame at 1500ms (< 2500ms audio, >= 1000ms previous video) must succeed
+        engine.process_observation(make_observation(frame_index=1, timestamp_ms=1500.0))
+        assert engine._total_observations_processed == 2

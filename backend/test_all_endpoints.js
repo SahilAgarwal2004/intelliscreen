@@ -1,11 +1,18 @@
 import http from "http";
+import fs from "fs";
+import path from "path";
 import ioClient from "socket.io-client";
 import dotenv from "dotenv";
 import connectDB from "./src/db/index.js";
 import app from "./src/app.js";
+import TestAttempt from "./src/models/TestAttempt.js";
+import ProctoringSession from "./src/models/ProctoringSession.js";
 import { initializeSocket } from "./src/socket/proctoring.socket.js";
 
 dotenv.config({ path: "./.env" });
+if (!process.env.PYTHON_AI_SERVICE_URL) {
+  process.env.PYTHON_AI_SERVICE_URL = "http://127.0.0.1:8000/api/v1";
+}
 
 const TEST_PORT = 5055;
 const BASE_URL = `http://localhost:${TEST_PORT}`;
@@ -88,7 +95,7 @@ async function runTestSuite() {
     // ----------------------------------------------------
     console.log(`\n${colors.bold}2. Authentication & Authorization${colors.reset}`);
     
-    // Register Admin
+    // Reject public Admin self-registration
     const adminEmail = `admin_${timestamp}@intelliscreen.com`;
     const regAdminRes = await req("/api/auth/register", {
       method: "POST",
@@ -99,10 +106,23 @@ async function runTestSuite() {
         role: "admin",
       }),
     });
-    assert(regAdminRes.status === 201, "POST /api/auth/register (Admin) returns 201");
-    assert(Boolean(regAdminRes.body.data.token), "Registration returns JWT access token");
-    assert(regAdminRes.body.data.user.password === undefined, "Password is not leaked in user payload");
-    adminToken = regAdminRes.body.data.token;
+    assert(regAdminRes.status === 403, "SECURITY: POST /api/auth/register rejects public admin role (403 Forbidden)");
+
+    // Register Primary Educator (default role)
+    const primaryEmail = `primary_edu_${timestamp}@intelliscreen.com`;
+    const regPrimaryRes = await req("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        name: "Primary Educator",
+        email: primaryEmail,
+        password: "SecretPassword123!",
+      }),
+    });
+    assert(regPrimaryRes.status === 201, "POST /api/auth/register (default educator) returns 201");
+    assert(Boolean(regPrimaryRes.body.data.token), "Registration returns JWT access token");
+    assert(regPrimaryRes.body.data.user.role === "educator", "Default registered role is 'educator'");
+    assert(regPrimaryRes.body.data.user.password === undefined, "Password is not leaked in user payload");
+    adminToken = regPrimaryRes.body.data.token;
 
     // Register Educator
     const educatorEmail = `educator_${timestamp}@intelliscreen.com`;
@@ -123,7 +143,7 @@ async function runTestSuite() {
       method: "POST",
       body: JSON.stringify({
         name: "Duplicate User",
-        email: adminEmail,
+        email: primaryEmail,
         password: "password123",
       }),
     });
@@ -132,14 +152,14 @@ async function runTestSuite() {
     // Test Invalid Login
     const badLogin = await req("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email: adminEmail, password: "wrongpassword" }),
+      body: JSON.stringify({ email: primaryEmail, password: "wrongpassword" }),
     });
     assert(badLogin.status === 401, "POST /api/auth/login rejects wrong password (401)");
 
     // Test Valid Login
     const goodLogin = await req("/api/auth/login", {
       method: "POST",
-      body: JSON.stringify({ email: adminEmail, password: "SecretPassword123!" }),
+      body: JSON.stringify({ email: primaryEmail, password: "SecretPassword123!" }),
     });
     assert(goodLogin.status === 200, "POST /api/auth/login succeeds with valid credentials (200)");
     assert(Boolean(goodLogin.body.data.token), "Login returns valid JWT token");
@@ -152,7 +172,7 @@ async function runTestSuite() {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert(authMe.status === 200, "GET /api/auth/me returns 200 with Bearer token");
-    assert(authMe.body.data.email === adminEmail, "GET /api/auth/me returns correct user data");
+    assert(authMe.body.data.email === primaryEmail, "GET /api/auth/me returns correct user data");
 
     // ----------------------------------------------------
     // TEST GROUP 3: Test Creation & Management (Admin / Educator)
@@ -245,7 +265,73 @@ async function runTestSuite() {
     assert(candidateInfoRes.body.data.questionsCount === 3, "Returns question count without questions");
     assert(candidateInfoRes.body.data.questions === undefined, "Zero questions or answers leaked");
 
-    // Candidate starts test attempt
+    // Prepare real valid baseline photo & invalid blank baseline payload
+    const fixturePath = path.resolve(process.cwd(), "../services/tests/fixtures/sample_face.jpg");
+    const validBaselinePhoto = `data:image/jpeg;base64,${fs.readFileSync(fixturePath).toString("base64")}`;
+    // 1x1 black pixel PNG -> decoded by AI as dark/no-face/invalid framing
+    const invalidBaselinePhoto =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAE0lEQVR4nGP8z4APMOGVHbHSAwBjOwF14T16/AAAAABJRU5ErkJggg==";
+
+    // Validate-baseline endpoint checks (real AI :8000 required)
+    const valOkRes = await req("/api/candidate/validate-baseline", {
+      method: "POST",
+      body: JSON.stringify({ imageBase64: validBaselinePhoto }),
+    });
+    assert(valOkRes.status === 200 && valOkRes.body.data?.valid === true, "POST /api/candidate/validate-baseline accepts clear face image");
+
+    const valBadRes = await req("/api/candidate/validate-baseline", {
+      method: "POST",
+      body: JSON.stringify({ imageBase64: invalidBaselinePhoto }),
+    });
+    assert(valBadRes.status === 200 && valBadRes.body.data?.valid === false, "POST /api/candidate/validate-baseline rejects unusable image");
+
+    // Missing / invalid baseline must reject BEFORE creating orphaned TestAttempt or ProctoringSession
+    const attemptsBeforeReject = await TestAttempt.countDocuments({});
+    const sessionsBeforeReject = await ProctoringSession.countDocuments({});
+
+    const missingBaselineRes = await req("/api/candidate/start-attempt", {
+      method: "POST",
+      body: JSON.stringify({
+        shareableLink,
+        name: "No Photo Candidate",
+        email: `nophoto_${timestamp}@student.edu`,
+      }),
+    });
+    assert(missingBaselineRes.status === 422, "POST /api/candidate/start-attempt rejects missing baselinePhoto (422)");
+
+    const badBaselineRes = await req("/api/candidate/start-attempt", {
+      method: "POST",
+      body: JSON.stringify({
+        shareableLink,
+        name: "Occluded Candidate",
+        email: `badphoto_${timestamp}@student.edu`,
+        baselinePhoto: invalidBaselinePhoto,
+      }),
+    });
+    assert(badBaselineRes.status === 422, "POST /api/candidate/start-attempt rejects invalid baselinePhoto (422)");
+
+    // AI service unavailable check -> 503 and zero orphaned records
+    const prevAiUrl = process.env.PYTHON_AI_SERVICE_URL;
+    process.env.PYTHON_AI_SERVICE_URL = "http://127.0.0.1:59999/api/v1";
+    const aiDownRes = await req("/api/candidate/start-attempt", {
+      method: "POST",
+      body: JSON.stringify({
+        shareableLink,
+        name: "AI Down Candidate",
+        email: `aidown_${timestamp}@student.edu`,
+        baselinePhoto: validBaselinePhoto,
+      }),
+    });
+    process.env.PYTHON_AI_SERVICE_URL = prevAiUrl;
+    assert(aiDownRes.status === 503, "POST /api/candidate/start-attempt fails safely (503) when AI service unavailable");
+
+    assert(
+      (await TestAttempt.countDocuments({})) === attemptsBeforeReject &&
+        (await ProctoringSession.countDocuments({})) === sessionsBeforeReject,
+      "Baseline validation failures leave ZERO orphaned TestAttempt or ProctoringSession records"
+    );
+
+    // Candidate starts test attempt with valid baselinePhoto
     const startAttemptRes = await req("/api/candidate/start-attempt", {
       method: "POST",
       body: JSON.stringify({
@@ -253,6 +339,7 @@ async function runTestSuite() {
         name: "Alice Candidate",
         email: `alice_${timestamp}@student.edu`,
         phone: "+1234567890",
+        baselinePhoto: validBaselinePhoto,
       }),
     });
     assert(startAttemptRes.status === 200, "POST /api/candidate/start-attempt returns 200");
@@ -266,14 +353,28 @@ async function runTestSuite() {
 
     candidateAttemptId = startAttemptRes.body.data.attemptId;
     candidateSessionId = startAttemptRes.body.data.sessionId;
+    const candidateToken = startAttemptRes.body.data.candidateToken;
+    assert(Boolean(candidateToken), "Returns signed candidateToken for attempt authorization");
 
     const q1 = startAttemptRes.body.data.questions[0];
     const q2 = startAttemptRes.body.data.questions[1];
     const q3 = startAttemptRes.body.data.questions[2];
 
+    // Unauthenticated candidate /answer must be rejected (401)
+    const unauthAnsRes = await req("/api/candidate/answer", {
+      method: "POST",
+      body: JSON.stringify({
+        attemptId: candidateAttemptId,
+        questionId: q1._id,
+        selectedOption: 1,
+      }),
+    });
+    assert(unauthAnsRes.status === 401, "SECURITY: POST /api/candidate/answer rejects missing candidateToken (401)");
+
     // Candidate answers Question 1 (Correct: Option 1)
     const ans1Res = await req("/api/candidate/answer", {
       method: "POST",
+      headers: { "X-Candidate-Token": candidateToken },
       body: JSON.stringify({
         attemptId: candidateAttemptId,
         questionId: q1._id,
@@ -285,6 +386,7 @@ async function runTestSuite() {
     // Candidate answers Question 2 (Incorrect: Option 0)
     const ans2Res = await req("/api/candidate/answer", {
       method: "POST",
+      headers: { "X-Candidate-Token": candidateToken },
       body: JSON.stringify({
         attemptId: candidateAttemptId,
         questionId: q2._id,
@@ -296,6 +398,7 @@ async function runTestSuite() {
     // Candidate answers Question 3 (Correct: Option 0)
     const ans3Res = await req("/api/candidate/answer", {
       method: "POST",
+      headers: { "X-Candidate-Token": candidateToken },
       body: JSON.stringify({
         attemptId: candidateAttemptId,
         questionId: q3._id,
@@ -305,7 +408,9 @@ async function runTestSuite() {
     assert(ans3Res.status === 200, "POST /api/candidate/answer saves Question 3 answer");
 
     // Check candidate attempt status
-    const statusRes = await req(`/api/candidate/attempt/${candidateAttemptId}`);
+    const statusRes = await req(`/api/candidate/attempt/${candidateAttemptId}`, {
+      headers: { "X-Candidate-Token": candidateToken },
+    });
     assert(statusRes.status === 200, "GET /api/candidate/attempt/:attemptId returns status");
     assert(statusRes.body.data.answeredQuestionsCount === 3, "Attempt status reports 3 questions answered");
     assert(statusRes.body.data.remainingSeconds > 0, "Timer shows remaining countdown seconds");
@@ -313,6 +418,7 @@ async function runTestSuite() {
     // Candidate submits test
     const submitRes = await req("/api/candidate/submit", {
       method: "POST",
+      headers: { "X-Candidate-Token": candidateToken },
       body: JSON.stringify({
         attemptId: candidateAttemptId,
       }),
@@ -351,6 +457,7 @@ async function runTestSuite() {
     });
     assert(procAuditRes.status === 200, "GET /api/dashboard/attempts/:attemptId/proctoring returns audit log");
     assert(procAuditRes.body.data.session.status === "completed", "Session status is 'completed'");
+    assert(procAuditRes.body.data.session.baselinePhoto === undefined, "SECURITY: baselinePhoto is excluded from dashboard audit");
 
     // ----------------------------------------------------
     // TEST GROUP 6: Real-Time Socket.IO & 3-Strike Rule
@@ -364,13 +471,22 @@ async function runTestSuite() {
         shareableLink,
         name: "Bob Malpractice Tester",
         email: `bob_${timestamp}@test.org`,
+        baselinePhoto: validBaselinePhoto,
       }),
     });
     secondAttemptId = attempt2Res.body.data.attemptId;
     secondSessionId = attempt2Res.body.data.sessionId;
+    const secondCandidateToken = attempt2Res.body.data.candidateToken;
+
+    // Cross-candidate HTTP authorization check: Attempt 1 token cannot read or modify Attempt 2
+    const crossStatusRes = await req(`/api/candidate/attempt/${secondAttemptId}`, {
+      headers: { "X-Candidate-Token": candidateToken },
+    });
+    assert(crossStatusRes.status === 403, "SECURITY: Candidate 1 token rejected for Candidate 2 attempt (403 Forbidden)");
 
     // Connect via WebSocket client
     const socket = ioClient(BASE_URL, {
+      auth: { token: secondCandidateToken },
       transports: ["websocket"],
       reconnection: false,
     });
@@ -389,6 +505,7 @@ async function runTestSuite() {
       socket.emit("join_proctoring", {
         attemptId: secondAttemptId,
         sessionId: secondSessionId,
+        candidateToken: secondCandidateToken,
       });
       socket.on("joined_session", (data) => {
         assert(data.status === "connected", "Socket joined attempt room successfully");
@@ -451,13 +568,16 @@ async function runTestSuite() {
     await strike3Promise;
 
     // Verify session locked in DB
-    const lockedStatusRes = await req(`/api/candidate/attempt/${secondAttemptId}`);
+    const lockedStatusRes = await req(`/api/candidate/attempt/${secondAttemptId}`, {
+      headers: { "X-Candidate-Token": secondCandidateToken },
+    });
     assert(lockedStatusRes.body.data.status === "terminated", "Attempt status updated to 'terminated' in DB");
     assert(lockedStatusRes.body.data.strikes === 3, "Session strikes counter is 3/3");
 
     // Candidate tries to answer after termination -> MUST BE REJECTED
     const rejectAnswerRes = await req("/api/candidate/answer", {
       method: "POST",
+      headers: { "X-Candidate-Token": secondCandidateToken },
       body: JSON.stringify({
         attemptId: secondAttemptId,
         questionId: q1._id,
@@ -475,6 +595,179 @@ async function runTestSuite() {
     assert(strikeAuditRes.body.data.logs.length === 3, "Audit logs contain exactly 3 incident records");
 
     socket.disconnect();
+
+    // ----------------------------------------------------
+    // TEST GROUP 7: Security, Cooldown Race & Session Isolation Regressions
+    // ----------------------------------------------------
+    console.log(`\n${colors.bold}7. Security, Cooldown Race & Session Isolation Regressions${colors.reset}`);
+
+    const attempt3Res = await req("/api/candidate/start-attempt", {
+      method: "POST",
+      body: JSON.stringify({
+        shareableLink,
+        name: "Charlie Cooldown Tester",
+        email: `charlie_${timestamp}@test.org`,
+        baselinePhoto: validBaselinePhoto,
+      }),
+    });
+    const thirdAttemptId = attempt3Res.body.data.attemptId;
+    const thirdSessionId = attempt3Res.body.data.sessionId;
+    const thirdCandidateToken = attempt3Res.body.data.candidateToken;
+
+    const attempt4Res = await req("/api/candidate/start-attempt", {
+      method: "POST",
+      body: JSON.stringify({
+        shareableLink,
+        name: "Diana Active Victim",
+        email: `diana_${timestamp}@test.org`,
+        baselinePhoto: validBaselinePhoto,
+      }),
+    });
+    const fourthAttemptId = attempt4Res.body.data.attemptId;
+    const fourthSessionId = attempt4Res.body.data.sessionId;
+    const fourthCandidateToken = attempt4Res.body.data.candidateToken;
+
+    // Socket without token trying to join Attempt 4 MUST receive proctoring_error
+    const unauthSocket = ioClient(BASE_URL, { transports: ["websocket"], reconnection: false });
+    await new Promise((resolve) => unauthSocket.on("connect", resolve));
+    const unauthSockErr = await new Promise((resolve) => {
+      unauthSocket.emit("join_proctoring", { attemptId: fourthAttemptId, sessionId: fourthSessionId });
+      unauthSocket.on("proctoring_error", resolve);
+    });
+    assert(Boolean(unauthSockErr?.message), "SECURITY: Unauthenticated Socket.IO join_proctoring rejected");
+    unauthSocket.disconnect();
+
+    const socket3 = ioClient(BASE_URL, {
+      auth: { token: thirdCandidateToken },
+      transports: ["websocket"],
+      reconnection: false,
+    });
+    await new Promise((resolve) => socket3.on("connect", resolve));
+    await new Promise((resolve) => {
+      socket3.emit("join_proctoring", {
+        attemptId: thirdAttemptId,
+        sessionId: thirdSessionId,
+        candidateToken: thirdCandidateToken,
+      });
+      socket3.on("joined_session", resolve);
+    });
+
+    // Cross-session injection attempt against both submitted (Attempt 1) and active (Attempt 4) sessions
+    socket3.emit("client_incident", {
+      attemptId: candidateAttemptId,
+      sessionId: candidateSessionId,
+      incidentType: "tab_switch",
+    });
+    socket3.emit("client_incident", {
+      attemptId: fourthAttemptId,
+      sessionId: fourthSessionId,
+      incidentType: "tab_switch",
+    });
+
+    // Burst 2 concurrent client_incidents on thirdAttemptId -> atomic lock + cooldown MUST allow only 1 strike
+    let warningsOn3 = 0;
+    socket3.on("warning_issued", () => {
+      warningsOn3++;
+    });
+    socket3.emit("client_incident", { attemptId: thirdAttemptId, sessionId: thirdSessionId, incidentType: "tab_switch" });
+    socket3.emit("client_incident", { attemptId: thirdAttemptId, sessionId: thirdSessionId, incidentType: "fullscreen_exit" });
+    await new Promise((r) => setTimeout(r, 600));
+
+    assert(warningsOn3 === 1, `Concurrent incidents suppressed by cooldown + mutex (warnings=${warningsOn3})`);
+    const audit1After = await req(`/api/dashboard/attempts/${candidateAttemptId}/proctoring`, {
+      headers: { Authorization: `Bearer ${educatorToken}` },
+    });
+    assert(audit1After.body.data.session.status === "completed", "Post-submission attempt remains 'completed'");
+    assert(audit1After.body.data.anomalySummary.totalViolations === 0, "Cross-session incident against submitted attempt rejected");
+
+    const status4After = await req(`/api/candidate/attempt/${fourthAttemptId}`, {
+      headers: { "X-Candidate-Token": fourthCandidateToken },
+    });
+    assert(status4After.body.data.strikes === 0, "Cross-session incident against active victim attempt rejected (0 strikes)");
+
+    socket3.disconnect();
+
+    // Production CORS config & rate limiter unit/integration checks
+    const { validateCorsConfig } = await import("./src/utils/cors.js");
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevCors = process.env.CORS_ORIGIN;
+    let prodCorsBlocked = false;
+    try {
+      process.env.NODE_ENV = "production";
+      process.env.CORS_ORIGIN = "*";
+      validateCorsConfig();
+    } catch {
+      prodCorsBlocked = true;
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      process.env.CORS_ORIGIN = prevCors;
+    }
+    assert(prodCorsBlocked, "SECURITY: validateCorsConfig rejects wildcard '*' in production");
+
+    // Rate limiter test (using isolated login burst beyond limit or verifying 429 middleware directly)
+    const { createRateLimiter } = await import("./src/middlewares/rateLimit.middleware.js");
+    const testLimiter = createRateLimiter({ windowMs: 60000, maxRequests: 2 });
+    let rateLimited = false;
+    const mockReq = { ip: "127.0.0.99", baseUrl: "/api/auth", path: "/login" };
+    const mockRes = {
+      headers: {},
+      setHeader(k, v) { this.headers[k] = v; },
+      status(code) { return { json: () => { if (code === 429) rateLimited = true; } }; },
+    };
+    testLimiter(mockReq, mockRes, () => {});
+    testLimiter(mockReq, mockRes, () => {});
+    testLimiter(mockReq, mockRes, () => {});
+    assert(rateLimited, "SECURITY: Auth rate limiter returns 429 after exceeding limit");
+
+    // ----------------------------------------------------
+    // TEST GROUP 8: Screen Gaze Calibration & Explicit Event Type Compatibility
+    // ----------------------------------------------------
+    console.log(`\n${colors.bold}8. Screen Gaze Calibration & Explicit Event Type Compatibility${colors.reset}`);
+
+    const badCalRes = await req("/api/candidate/calibrate-gaze", {
+      method: "POST",
+      body: JSON.stringify({ frames: [] }),
+    });
+    assert(badCalRes.status === 400, "POST /api/candidate/calibrate-gaze rejects empty frames array (400)");
+
+    const calRes = await req("/api/candidate/calibrate-gaze", {
+      method: "POST",
+      body: JSON.stringify({ frames: [validBaselinePhoto, validBaselinePhoto] }),
+    });
+    assert(calRes.status === 200 && calRes.body.data?.calibrated === true, "POST /api/candidate/calibrate-gaze calibrates screen-viewing baseline (200)");
+    assert(typeof calRes.body.data?.baseline_gaze_pitch === "number", "Calibration response includes numeric baseline_gaze_pitch");
+
+    // Verify new explicit event types + legacy 'other' type persist & remain readable in proctoring audit
+    const { default: AnomalyLog } = await import("./src/models/AnomalyLog.js");
+    const explicitTypes = [
+      "prohibited_object",
+      "identity_mismatch",
+      "suspicious_keywords",
+      "whisper_detected",
+      "excessive_noise",
+      "head_pose_deviation",
+      "camera_interruption",
+      "microphone_interruption",
+      "other",
+    ];
+    for (const evType of explicitTypes) {
+      await AnomalyLog.create({
+        attemptId: fourthAttemptId,
+        sessionId: fourthSessionId,
+        type: evType,
+        severity: "medium",
+        message: `Test ${evType}`,
+        strikeIssued: false,
+        metadata: { eventStatus: "cooldown_suppressed", occurrences: 1 },
+      });
+    }
+    const compatAuditRes = await req(`/api/dashboard/attempts/${fourthAttemptId}/proctoring`, {
+      headers: { Authorization: `Bearer ${educatorToken}` },
+    });
+    assert(
+      compatAuditRes.status === 200 && compatAuditRes.body.data.logs.length === explicitTypes.length,
+      `Dashboard proctoring audit returns all ${explicitTypes.length} explicit + legacy 'other' event types cleanly`
+    );
 
   } catch (error) {
     console.error(`\n${colors.red}Test execution error:${colors.reset}`, error);

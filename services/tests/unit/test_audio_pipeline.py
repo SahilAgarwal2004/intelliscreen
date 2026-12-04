@@ -68,8 +68,36 @@ def test_audio_preprocessor_wav():
     assert silence_proc.dbfs <= -50.0
 
 
+def generate_synthetic_speech_wav_bytes(
+    duration_sec: float = 1.0,
+    sample_rate: int = 16000,
+    amplitude: float = 0.25,
+) -> bytes:
+    """Generate a synthetic glottal-pulse + multi-formant modulated speech-like WAV."""
+    t = np.linspace(0, duration_sec, int(sample_rate * duration_sec), endpoint=False)
+    f0 = 140.0 + 15.0 * np.sin(2 * np.pi * 2.5 * t)
+    phase = 2 * np.pi * np.cumsum(f0) / sample_rate
+    glottal = sum(np.sin(k * phase) / k for k in range(1, 8))
+    formants = (
+        0.5 * np.sin(2 * np.pi * 500.0 * t)
+        + 0.3 * np.sin(2 * np.pi * 1500.0 * t)
+        + 0.15 * np.sin(2 * np.pi * 2500.0 * t)
+    )
+    env = 0.5 * (1.0 + np.sin(2 * np.pi * 4.0 * t))
+    sig = amplitude * env * (0.6 * glottal + 0.4 * formants)
+    samples = np.clip(sig * 32767, -32768, 32767).astype(np.int16)
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(samples.tobytes())
+    return buf.getvalue()
+
+
 def test_voice_activity_detector():
-    """Verify VAD correctly distinguishes voice band from silence and out-of-band noise."""
+    """Verify VAD correctly distinguishes voice band from silence and verifies spectral fallback."""
     vad = VoiceActivityDetector()
     preprocessor = AudioPreprocessor()
 
@@ -79,15 +107,28 @@ def test_voice_activity_detector():
     res_silence = vad.detect(silence_audio)
     assert res_silence.is_speech is False
 
-    # 2. Vocal frequency with speech characteristics
-    vocal_bytes = generate_synthetic_wav_bytes(freq=800.0, duration_sec=1.0, amplitude=0.35)
-    vocal_audio = preprocessor.process_bytes(vocal_bytes)
-    res_vocal = vad.detect(vocal_audio)
+    # 2. Formant-rich modulated vocal waveform -> detected by neural Silero or spectral VAD
+    speech_bytes = generate_synthetic_speech_wav_bytes(duration_sec=1.0, amplitude=0.25)
+    speech_audio = preprocessor.process_bytes(speech_bytes)
+    res_vocal = vad.detect(speech_audio)
     assert res_vocal.confidence > 0.4
+    assert res_vocal.is_speech is True
+
+    # 3. Verify spectral fallback explicitly when Silero model is unavailable
+    saved_model = vad._torch_model
+    vad._torch_model = None
+    try:
+        tone_bytes = generate_synthetic_wav_bytes(freq=800.0, duration_sec=1.0, amplitude=0.35)
+        tone_audio = preprocessor.process_bytes(tone_bytes)
+        res_spectral = vad.detect(tone_audio)
+        assert res_spectral.vad_backend == "spectral_heuristic"
+        assert res_spectral.confidence > 0.4
+    finally:
+        vad._torch_model = saved_model
 
 
 def test_transcriber_cheating_keyword_detection():
-    """Verify regex scanning of academic and cheating query prompts."""
+    """Verify regex scanning of academic and cheating query prompts and graceful fallback."""
     transcriber = AudioTranscriber()
 
     # Suspicious phrases
@@ -97,6 +138,18 @@ def test_transcriber_cheating_keyword_detection():
 
     # Innocent text
     assert len(transcriber.scan_keywords("I am focusing on my exam screen right now.")) == 0
+
+    # Graceful degradation when Whisper model is unavailable
+    saved_model = transcriber._whisper_model
+    transcriber._whisper_model = None
+    try:
+        preprocessor = AudioPreprocessor()
+        proc = preprocessor.process_bytes(generate_synthetic_speech_wav_bytes(duration_sec=0.5))
+        res = transcriber.transcribe(proc)
+        assert res.transcript == ""
+        assert res.has_cheating_keywords is False
+    finally:
+        transcriber._whisper_model = saved_model
 
 
 def test_audio_pipeline_end_to_end():
