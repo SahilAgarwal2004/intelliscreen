@@ -9,10 +9,28 @@ import { generateAccessToken } from "../utils/token.js";
 // @route   POST /api/auth/register
 // @access  Public
 export const register = asyncHandler(async (req, res) => {
-  const { name, email, password, role } = req.body;
+  const { name, email, password, role } = req.body || {};
 
-  if (!name || !email || !password) {
+  if (
+    typeof name !== "string" ||
+    typeof email !== "string" ||
+    typeof password !== "string" ||
+    !name.trim() ||
+    !email.trim() ||
+    !password
+  ) {
     throw new ApiError(400, "Name, email, and password are required");
+  }
+
+  if (password.length < 6) {
+    throw new ApiError(400, "Password must be at least 6 characters long");
+  }
+
+  if (role && role !== "educator") {
+    throw new ApiError(
+      403,
+      "Public registration only permits educator accounts; admin accounts cannot be self-registered"
+    );
   }
 
   const existingUser = await User.findOne({ email: email.toLowerCase().trim() });
@@ -27,7 +45,7 @@ export const register = asyncHandler(async (req, res) => {
     name: name.trim(),
     email: email.toLowerCase().trim(),
     password: hashedPassword,
-    role: role && ["admin", "educator"].includes(role) ? role : "admin",
+    role: "educator",
   });
 
   const createdUser = await User.findById(user._id).select("-password");
@@ -53,9 +71,9 @@ export const register = asyncHandler(async (req, res) => {
 // @route   POST /api/auth/login
 // @access  Public
 export const login = asyncHandler(async (req, res) => {
-  const { email, password } = req.body;
+  const { email, password } = req.body || {};
 
-  if (!email || !password) {
+  if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
     throw new ApiError(400, "Email and password are required");
   }
 

@@ -16,9 +16,18 @@ const connectDB = async () => {
       console.log(`\n MongoDB Connected! DB HOST: ${connectionInstance.connection.host}`);
       return connectionInstance;
     } catch (err) {
+      if (process.env.NODE_ENV === "production") {
+        console.error("[Database Error] Primary MongoDB connection failed in production:", err.message);
+        process.exit(1);
+      }
       console.warn(`\n[Database Warning] Primary MongoDB Atlas connection failed (${err.message}).`);
       console.warn(`[Database Fallback] Falling back to automated in-memory MongoDB for seamless execution...`);
     }
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    console.error("[Database Error] MONGO_URI must be configured in production.");
+    process.exit(1);
   }
 
   // 2. Fallback to local MongoDB or MongoMemoryServer

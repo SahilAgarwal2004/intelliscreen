@@ -3,12 +3,18 @@ import dotenv from "dotenv";
 import connectDB from "./db/index.js";
 import app from "./app.js";
 import { initializeSocket } from "./socket/proctoring.socket.js";
+import { getJwtSecret } from "./utils/token.js";
+import { validateCorsConfig } from "./utils/cors.js";
 
 dotenv.config({
   path: "./.env",
 });
 
-const PORT = process.env.PORT || 5000;
+// Fail fast on startup if required production security config is missing
+getJwtSecret();
+validateCorsConfig();
+
+const PORT = process.env.PORT || 5001;
 
 // Create standard HTTP server wrapping Express app
 const server = http.createServer(app);
