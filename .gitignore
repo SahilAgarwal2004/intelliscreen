@@ -5,6 +5,7 @@ backend/node_modules/
 
 # Frontend builds
 frontend/dist/
+dist/
 
 # Python
 services/.venv/
@@ -12,8 +13,17 @@ services/venv/
 services/__pycache__/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 
 # Environment variables
 .env
 .env.*
 !.env.example
+
+# OS & Logs
+.DS_Store
+**/.DS_Store
+*.log
+npm-debug.log*
