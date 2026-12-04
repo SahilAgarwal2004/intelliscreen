@@ -1,3 +1,5 @@
+import axios from "axios";
+import mongoose from "mongoose";
 import Candidate from "../models/Candidate.js";
 import ProctoringSession from "../models/ProctoringSession.js";
 import Test from "../models/Test.js";
@@ -5,6 +7,110 @@ import TestAttempt from "../models/TestAttempt.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
+import { generateCandidateToken } from "../utils/token.js";
+import { withAttemptLock } from "../socket/proctoring.socket.js";
+
+const requestAiBaselineValidation = async (imageBase64) => {
+  const pythonServiceUrl = process.env.PYTHON_AI_SERVICE_URL;
+  if (!pythonServiceUrl) {
+    throw new ApiError(
+      503,
+      "Identity verification service is not configured. Cannot verify baseline photo."
+    );
+  }
+  try {
+    const response = await axios.post(
+      `${pythonServiceUrl}/baseline/validate`,
+      { image_base64: imageBase64 },
+      { timeout: 6000 }
+    );
+    return response.data;
+  } catch (err) {
+    if (err.response?.data?.detail) {
+      throw new ApiError(err.response.status || 422, err.response.data.detail);
+    }
+    throw new ApiError(
+      503,
+      "Identity verification AI service is currently unavailable. Please try again shortly."
+    );
+  }
+};
+
+const requestAiGazeCalibration = async (frames) => {
+  const pythonServiceUrl = process.env.PYTHON_AI_SERVICE_URL;
+  if (!pythonServiceUrl) {
+    throw new ApiError(
+      503,
+      "Proctoring AI service is not configured. Cannot calibrate screen gaze."
+    );
+  }
+  try {
+    const response = await axios.post(
+      `${pythonServiceUrl}/baseline/calibrate-gaze`,
+      { frames },
+      { timeout: 8000 }
+    );
+    return response.data;
+  } catch (err) {
+    if (err.response?.data?.detail) {
+      throw new ApiError(err.response.status || 422, err.response.data.detail);
+    }
+    throw new ApiError(
+      503,
+      "Gaze calibration AI service is currently unavailable. Please try again shortly."
+    );
+  }
+};
+
+const extractNumericGazeCalibration = (cal) => {
+  if (!cal || typeof cal !== "object" || !cal.calibrated) return null;
+  return {
+    calibrated: true,
+    samples_used: Number(cal.samples_used || 1),
+    baseline_gaze_yaw: Number(cal.baseline_gaze_yaw || 0),
+    baseline_gaze_pitch: Number(cal.baseline_gaze_pitch || 0),
+    baseline_head_yaw: Number(cal.baseline_head_yaw || 0),
+    baseline_head_pitch: Number(cal.baseline_head_pitch || 0),
+    yaw_tolerance: Number(cal.yaw_tolerance || 22.0),
+    pitch_up_tolerance: Number(cal.pitch_up_tolerance || 18.0),
+    pitch_down_tolerance: Number(cal.pitch_down_tolerance || 22.0),
+  };
+};
+
+// @desc    Validate candidate check-in frame / captured photo against AI vision baseline checks
+// @route   POST /api/candidate/validate-baseline
+// @access  Public (Rate-limited)
+export const validateBaselinePhoto = asyncHandler(async (req, res) => {
+  const { imageBase64 } = req.body || {};
+  if (typeof imageBase64 !== "string" || !imageBase64.trim() || imageBase64.length > 5_000_000) {
+    throw new ApiError(400, "Valid imageBase64 payload is required");
+  }
+
+  const validation = await requestAiBaselineValidation(imageBase64);
+  return res
+    .status(200)
+    .json(new ApiResponse(200, validation, validation.message || "Baseline validation complete"));
+});
+
+// @desc    Calibrate candidate natural screen-viewing baseline gaze from temporary check-in frames
+// @route   POST /api/candidate/calibrate-gaze
+// @access  Public (Rate-limited)
+export const calibrateCandidateGaze = asyncHandler(async (req, res) => {
+  const { frames } = req.body || {};
+  if (
+    !Array.isArray(frames) ||
+    frames.length === 0 ||
+    frames.length > 8 ||
+    frames.some((f) => typeof f !== "string" || !f.trim() || f.length > 4_000_000)
+  ) {
+    throw new ApiError(400, "frames must contain 1 to 8 valid base64 images under 4MB each");
+  }
+
+  const calibration = await requestAiGazeCalibration(frames);
+  return res
+    .status(200)
+    .json(new ApiResponse(200, calibration, calibration.message || "Screen gaze calibration complete"));
+});
 
 // @desc    Get public test overview by shareable link
 // @route   GET /api/candidate/test-info/:shareableLink
@@ -68,10 +174,31 @@ export const getTestInfoByLink = asyncHandler(async (req, res) => {
 // @route   POST /api/candidate/start-attempt
 // @access  Public
 export const startTestAttempt = asyncHandler(async (req, res) => {
-  const { shareableLink, name, email, phone, baselinePhoto } = req.body;
+  const { shareableLink, name, email, phone, baselinePhoto, calibrationFrames } = req.body || {};
 
-  if (!shareableLink || !name || !email) {
+  if (
+    typeof shareableLink !== "string" ||
+    typeof name !== "string" ||
+    typeof email !== "string" ||
+    !shareableLink.trim() ||
+    !name.trim() ||
+    !email.trim()
+  ) {
     throw new ApiError(400, "Shareable link, candidate name, and email are required");
+  }
+  if (baselinePhoto !== undefined && baselinePhoto !== null) {
+    if (typeof baselinePhoto !== "string" || baselinePhoto.length > 4_000_000) {
+      throw new ApiError(400, "baselinePhoto payload must be a valid image under 4MB");
+    }
+  }
+  if (calibrationFrames !== undefined && calibrationFrames !== null) {
+    if (
+      !Array.isArray(calibrationFrames) ||
+      calibrationFrames.length > 8 ||
+      calibrationFrames.some((f) => typeof f !== "string" || !f.trim() || f.length > 4_000_000)
+    ) {
+      throw new ApiError(400, "calibrationFrames must be an array of at most 8 valid images under 4MB each");
+    }
   }
 
   let cleanCode = (shareableLink || "").trim().split("?")[0].split("#")[0];
@@ -165,7 +292,48 @@ export const startTestAttempt = asyncHandler(async (req, res) => {
         "Your attempt was terminated due to proctoring policy violations"
       );
     }
+
+    // If a new baseline photo is provided on resume, validate it before accepting
+    if (typeof baselinePhoto === "string" && baselinePhoto.trim()) {
+      const validation = await requestAiBaselineValidation(baselinePhoto);
+      if (!validation?.valid) {
+        throw new ApiError(
+          422,
+          validation?.message || "Invalid baseline reference photo. Please retake a clear face photo."
+        );
+      }
+      if (proctoringSession) {
+        proctoringSession.baselinePhoto = baselinePhoto;
+        await proctoringSession.save();
+      }
+    }
   } else {
+    // Require and validate usable baseline identity photo BEFORE creating attempt/session records
+    if (typeof baselinePhoto !== "string" || !baselinePhoto.trim()) {
+      throw new ApiError(
+        422,
+        "A valid identity baseline photo is required to begin the proctored examination."
+      );
+    }
+
+    const validation = await requestAiBaselineValidation(baselinePhoto);
+    if (!validation?.valid) {
+      throw new ApiError(
+        422,
+        validation?.message || "Invalid baseline reference photo. Please capture a clear, unobstructed face photo."
+      );
+    }
+
+    let gazeCalibration = null;
+    if (Array.isArray(calibrationFrames) && calibrationFrames.length > 0) {
+      try {
+        const calRes = await requestAiGazeCalibration(calibrationFrames);
+        gazeCalibration = extractNumericGazeCalibration(calRes);
+      } catch (calErr) {
+        console.warn("[Proctoring] Optional multi-frame gaze calibration skipped:", calErr.message);
+      }
+    }
+
     const totalMarks = test.questions.reduce(
       (sum, q) => sum + (q.marks || 1),
       0
@@ -189,7 +357,8 @@ export const startTestAttempt = asyncHandler(async (req, res) => {
       status: "active",
       strikes: 0,
       maxStrikes: 3,
-      baselinePhoto: baselinePhoto || null,
+      baselinePhoto,
+      gazeCalibration,
       lastActivityAt: now,
     });
   }
@@ -202,12 +371,19 @@ export const startTestAttempt = asyncHandler(async (req, res) => {
     marks: q.marks || 1,
   }));
 
+  const candidateToken = generateCandidateToken({
+    attemptId: activeAttempt._id,
+    sessionId: proctoringSession._id,
+    candidateId: candidate._id,
+  });
+
   return res.status(200).json(
     new ApiResponse(
       200,
       {
         attemptId: activeAttempt._id,
         sessionId: proctoringSession._id,
+        candidateToken,
         candidate: {
           _id: candidate._id,
           name: candidate.name,
@@ -240,6 +416,9 @@ export const saveAnswer = asyncHandler(async (req, res) => {
 
   if (!attemptId || !questionId || selectedOption === undefined) {
     throw new ApiError(400, "attemptId, questionId, and selectedOption are required");
+  }
+  if (!mongoose.Types.ObjectId.isValid(attemptId) || !mongoose.Types.ObjectId.isValid(questionId)) {
+    throw new ApiError(400, "Invalid attemptId or questionId");
   }
 
   const attempt = await TestAttempt.findById(attemptId);
@@ -282,8 +461,8 @@ export const saveAnswer = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Question not found in test");
   }
 
-  if (selectedOption < 0 || selectedOption >= question.options.length) {
-    throw new ApiError(400, "selectedOption index is out of bounds");
+  if (!Number.isInteger(selectedOption) || selectedOption < 0 || selectedOption >= question.options.length) {
+    throw new ApiError(400, "selectedOption must be a valid integer option index");
   }
 
   const isCorrect = selectedOption === question.correctAnswer;
@@ -333,59 +512,63 @@ export const submitTest = asyncHandler(async (req, res) => {
     throw new ApiError(400, "attemptId is required");
   }
 
-  const attempt = await TestAttempt.findById(attemptId);
-  if (!attempt) {
-    throw new ApiError(404, "Test attempt not found");
-  }
+  const result = await withAttemptLock(attemptId, async () => {
+    const attempt = await TestAttempt.findById(attemptId);
+    if (!attempt) {
+      throw new ApiError(404, "Test attempt not found");
+    }
 
-  if (attempt.status === "submitted") {
-    return res.status(200).json(
-      new ApiResponse(
-        200,
-        {
+    if (attempt.status === "submitted") {
+      return {
+        alreadySubmitted: true,
+        payload: {
           attemptId: attempt._id,
           score: attempt.score,
           totalMarks: attempt.totalMarks,
+          percentage:
+            attempt.totalMarks > 0
+              ? Math.round((attempt.score / attempt.totalMarks) * 100)
+              : 0,
           status: attempt.status,
+          submittedAt: attempt.submittedAt,
         },
-        "Test was already submitted"
-      )
-    );
-  }
-
-  if (attempt.status === "terminated") {
-    throw new ApiError(403, "This attempt was terminated due to proctoring strikes");
-  }
-
-  const test = await Test.findById(attempt.testId);
-  if (!test) {
-    throw new ApiError(404, "Test not found");
-  }
-
-  // Calculate final score
-  let finalScore = 0;
-  for (const ans of attempt.answers) {
-    const question = test.questions.id(ans.questionId);
-    if (question && ans.selectedOption === question.correctAnswer) {
-      finalScore += question.marks || 1;
+      };
     }
-  }
 
-  attempt.score = finalScore;
-  attempt.status = "submitted";
-  attempt.submittedAt = new Date();
-  await attempt.save();
+    const session = await ProctoringSession.findOne({ attemptId: attempt._id });
+    if (attempt.status === "terminated" || session?.status === "terminated") {
+      throw new ApiError(403, "This attempt was terminated due to proctoring strikes");
+    }
 
-  // Mark proctoring session as completed
-  await ProctoringSession.findOneAndUpdate(
-    { attemptId: attempt._id },
-    { status: "completed", lastActivityAt: new Date() }
-  );
+    const test = await Test.findById(attempt.testId);
+    if (!test) {
+      throw new ApiError(404, "Test not found");
+    }
 
-  return res.status(200).json(
-    new ApiResponse(
-      200,
-      {
+    // Calculate final score
+    let finalScore = 0;
+    for (const ans of attempt.answers) {
+      const question = test.questions.id(ans.questionId);
+      if (question && ans.selectedOption === question.correctAnswer) {
+        finalScore += question.marks || 1;
+      }
+    }
+
+    const now = new Date();
+    attempt.score = finalScore;
+    attempt.status = "submitted";
+    attempt.submittedAt = now;
+    await attempt.save();
+
+    // Mark proctoring session as completed atomically while holding attempt lock
+    await ProctoringSession.findOneAndUpdate(
+      { attemptId: attempt._id, status: { $ne: "terminated" } },
+      { status: "completed", lastActivityAt: now }
+    );
+
+    return {
+      alreadySubmitted: false,
+      payload: {
         attemptId: attempt._id,
         score: attempt.score,
         totalMarks: attempt.totalMarks,
@@ -396,9 +579,18 @@ export const submitTest = asyncHandler(async (req, res) => {
         status: attempt.status,
         submittedAt: attempt.submittedAt,
       },
-      "Test submitted successfully"
-    )
-  );
+    };
+  });
+
+  return res
+    .status(200)
+    .json(
+      new ApiResponse(
+        200,
+        result.payload,
+        result.alreadySubmitted ? "Test was already submitted" : "Test submitted successfully"
+      )
+    );
 });
 
 // @desc    Get candidate's current attempt status and time remaining
@@ -406,6 +598,9 @@ export const submitTest = asyncHandler(async (req, res) => {
 // @access  Public
 export const getAttemptStatus = asyncHandler(async (req, res) => {
   const { attemptId } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(attemptId)) {
+    throw new ApiError(400, "Invalid attemptId");
+  }
 
   const attempt = await TestAttempt.findById(attemptId).populate(
     "candidateId",
@@ -444,6 +639,10 @@ export const getAttemptStatus = asyncHandler(async (req, res) => {
         startedAt: attempt.startedAt,
         expiresAt: attempt.expiresAt,
         answeredQuestionsCount: attempt.answers.length,
+        answers: attempt.answers.map((a) => ({
+          questionId: a.questionId,
+          selectedOption: a.selectedOption,
+        })),
         strikes: session?.strikes || 0,
         maxStrikes: session?.maxStrikes || 3,
         sessionStatus: session?.status || "disconnected",

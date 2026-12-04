@@ -47,6 +47,7 @@ class GazeResult:
     head_pose_yaw: float
     head_pose_pitch: float
     is_missing: bool = False
+    is_reliable: bool = True
     latency_ms: float = 0.0
     left_iris_center: np.ndarray = field(
         default_factory=lambda: np.zeros(2, dtype=np.float32)
@@ -162,7 +163,7 @@ class GazeEstimator:
         head_yaw = head_pose_result.yaw if head_pose_result.pose_detected else 0.0
         head_pitch = head_pose_result.pitch if head_pose_result.pose_detected else 0.0
 
-        # 4. Extract Iris and Eye Corner coordinates
+        # 4. Reliability check (reject blinks, closed eyes, synthetic fallback meshes, and low PnP confidence)
         pts = landmarks_result.landmark_points_2d
         num_landmarks = len(pts)
 
@@ -184,13 +185,25 @@ class GazeEstimator:
         r_lower = pts[145]
         r_iris = pts[468] if num_landmarks > 468 else (r_outer + r_inner) / 2.0
 
+        l_v_span = abs(float(l_lower[1] - l_upper[1]))
+        r_v_span = abs(float(r_lower[1] - r_upper[1]))
+        is_reliable = bool(
+            not landmarks_result.is_fallback
+            and not landmarks_result.is_blinking
+            and min(landmarks_result.left_ear, landmarks_result.right_ear) >= 0.16
+            and l_v_span >= 2.5
+            and r_v_span >= 2.5
+            and head_pose_result.pose_detected
+            and head_pose_result.confidence >= 0.35
+        )
+
         # 5. Compute Normalized Iris Position Ratios
         l_rx, l_ry = self._compute_iris_ratios(l_inner, l_outer, l_upper, l_lower, l_iris, is_left=True)
         r_rx, r_ry = self._compute_iris_ratios(r_outer, r_inner, r_upper, r_lower, r_iris, is_left=False)
 
-        # Average eye position ratios
+        # Average eye position ratios; clamp vertical deflection to neutral during blinks
         avg_rx = (l_rx + r_rx) / 2.0
-        avg_ry = (l_ry + r_ry) / 2.0
+        avg_ry = (l_ry + r_ry) / 2.0 if is_reliable else 0.5
 
         # 6. Compute Iris Deflection Angles (degrees)
         # Shift relative to center (0.5).
@@ -211,15 +224,19 @@ class GazeEstimator:
 
         # 8. Direction Classification and Deviation Check
         direction = self._classify_gaze_direction(gaze_yaw, gaze_pitch)
+        confidence_val = float(head_pose_result.confidence if is_reliable else min(0.25, head_pose_result.confidence))
         gaze_vector = GazeVector(
             yaw=gaze_yaw,
             pitch=gaze_pitch,
             direction=direction,
-            confidence=head_pose_result.confidence,
+            confidence=confidence_val,
         )
-        is_deviated = gaze_vector.is_deviated(
-            yaw_threshold=self.yaw_threshold,
-            pitch_threshold=self.pitch_threshold,
+        is_deviated = bool(
+            is_reliable
+            and gaze_vector.is_deviated(
+                yaw_threshold=self.yaw_threshold,
+                pitch_threshold=self.pitch_threshold,
+            )
         )
 
         latency_ms = (time.perf_counter() - t0) * 1000
@@ -230,13 +247,14 @@ class GazeEstimator:
             pitch=gaze_pitch,
             direction=direction,
             is_deviated=is_deviated,
-            confidence=head_pose_result.confidence,
+            confidence=confidence_val,
             gaze_vector=gaze_vector,
             left_eye_ratio=(round(l_rx, 3), round(l_ry, 3)),
             right_eye_ratio=(round(r_rx, 3), round(r_ry, 3)),
             head_pose_yaw=round(head_yaw, 2),
             head_pose_pitch=round(head_pitch, 2),
             is_missing=False,
+            is_reliable=is_reliable,
             latency_ms=round(latency_ms, 2),
             left_iris_center=l_iris.astype(np.float32),
             right_iris_center=r_iris.astype(np.float32),
@@ -352,6 +370,7 @@ class GazeEstimator:
             head_pose_yaw=0.0,
             head_pose_pitch=0.0,
             is_missing=True,
+            is_reliable=False,
             latency_ms=round(latency_ms, 2),
             left_iris_center=np.zeros(2, dtype=np.float32),
             right_iris_center=np.zeros(2, dtype=np.float32),

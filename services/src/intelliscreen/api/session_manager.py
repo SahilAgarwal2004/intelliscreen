@@ -32,11 +32,20 @@ class ActiveSession:
     baseline_photo: str | None = None
     baseline_face_aspect_ratio: float | None = None
     baseline_gaze_resting: tuple[float, float] | None = None
+    baseline_head_pose: tuple[float, float] | None = None
+    calibrated_yaw_tol: float | None = None
+    calibrated_pitch_up_tol: float | None = None
+    calibrated_pitch_down_tol: float | None = None
+    smoothed_gaze: tuple[float, float] | None = None
+    smoothed_head_pose: tuple[float, float] | None = None
+    gaze_deviation_active: bool = False
+    latest_gaze_diagnostics: dict | None = None
     # Stronger biometric baselines from landmark geometry
     baseline_eye_dist_ratio: float | None = None   # inter-eye distance / face width
     baseline_face_area: float | None = None         # baseline bounding box pixel area
     baseline_nose_chin_ratio: float | None = None   # nose-to-chin / face height
     is_active: bool = True
+    lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
 
 class SessionManager:
@@ -50,6 +59,9 @@ class SessionManager:
         # Shared singleton vision and audio pipelines for inference efficiency
         self.vision_pipeline = VisionPipeline()
         self.audio_pipeline = AudioPipeline()
+        # Locks protecting shared non-thread-safe CV/DNN model instances (YuNet, MediaPipe, YOLO)
+        self.vision_lock = threading.Lock()
+        self.audio_lock = threading.Lock()
 
     @classmethod
     def get_instance(cls) -> "SessionManager":
@@ -76,14 +88,20 @@ class SessionManager:
     def get_or_create_session(
         self, session_id: str, candidate_id: str = "candidate", test_id: str = "mcq_test"
     ) -> ActiveSession:
-        """Retrieve existing active session or provision a new one if not found."""
+        """Retrieve existing active session or provision a new one atomically if not found."""
+        assigned_id = session_id.strip() if session_id and session_id.strip() else str(uuid.uuid4())
         with self._lock:
-            session = self._sessions.get(session_id)
+            session = self._sessions.get(assigned_id)
             if session is not None and session.is_active:
                 return session
-
-        logger.info(f"Session '{session_id}' not found in registry; auto-provisioning.")
-        return self.create_session(candidate_id=candidate_id, test_id=test_id, session_id=session_id)
+            session = ActiveSession(
+                session_id=assigned_id,
+                candidate_id=candidate_id,
+                test_id=test_id,
+            )
+            self._sessions[assigned_id] = session
+            logger.info(f"Session '{assigned_id}' not found in registry; auto-provisioned.")
+            return session
 
     def get_session(self, session_id: str) -> ActiveSession:
         """Retrieve an existing session or raise SessionError."""
@@ -95,7 +113,10 @@ class SessionManager:
 
     def end_session(self, session_id: str) -> ActiveSession:
         """Mark session complete."""
-        session = self.get_session(session_id)
-        session.is_active = False
+        with self._lock:
+            session = self._sessions.get(session_id)
+            if session is None or not session.is_active:
+                raise SessionError(f"Session '{session_id}' not found or has been completed.")
+            session.is_active = False
         logger.info(f"Closed exam session {session_id}")
         return session

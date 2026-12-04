@@ -17,6 +17,10 @@ const proctoringSessionSchema = new mongoose.Schema(
             type: String,
             default: null,
         },
+        gazeCalibration: {
+            type: mongoose.Schema.Types.Mixed,
+            default: null,
+        },
         status: {
             type: String,
             enum: [
@@ -45,6 +49,11 @@ const proctoringSessionSchema = new mongoose.Schema(
         },
         lastStrikeAt: {
             type: Date,
+            default: null,
+        },
+        lastStrikeModality: {
+            type: String,
+            enum: ["vision", "audio", "client", null],
             default: null,
         },
         terminatedAt: {

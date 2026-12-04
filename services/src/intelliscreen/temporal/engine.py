@@ -117,6 +117,7 @@ class TemporalEventEngine:
         # Session persistence
         self._all_events: list[BehaviorEvent] = []
         self._last_processed_time_sec: float = -1.0
+        self._last_audio_time_sec: float = -1.0
         self._total_observations_processed: int = 0
 
         logger.info(
@@ -209,7 +210,7 @@ class TemporalEventEngine:
 
         # 5. Gaze Screen Deviation & Direction
         is_gaze_deviated = (
-            observation.gaze.is_deviated()
+            (observation.gaze.direction != GazeDirection.CENTER or observation.gaze.is_deviated())
             if observation.gaze is not None
             else False
         )
@@ -252,8 +253,8 @@ class TemporalEventEngine:
             list[BehaviorEvent]: High-level behavioral events emitted during this audio step.
         """
         t_sec = observation.timestamp_ms / 1000.0
-        if t_sec > self._last_processed_time_sec:
-            self._last_processed_time_sec = t_sec
+        if t_sec > self._last_audio_time_sec:
+            self._last_audio_time_sec = t_sec
 
         new_events: list[BehaviorEvent] = []
 
@@ -302,7 +303,7 @@ class TemporalEventEngine:
         now = (
             current_time_sec
             if current_time_sec is not None
-            else max(0.0, self._last_processed_time_sec)
+            else max(0.0, self._last_processed_time_sec, self._last_audio_time_sec)
         )
         flushed: list[BehaviorEvent] = []
 
@@ -357,4 +358,5 @@ class TemporalEventEngine:
         self.window_buffer.reset()
         self._all_events.clear()
         self._last_processed_time_sec = -1.0
+        self._last_audio_time_sec = -1.0
         self._total_observations_processed = 0
