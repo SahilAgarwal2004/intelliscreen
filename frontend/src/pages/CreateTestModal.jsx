@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { X, Plus, Trash2 } from "lucide-react";
+import { useState, useEffect } from "react";
+import { X, Plus, Trash2, AlertCircle } from "lucide-react";
 import { testApi } from "../api/client";
 
 export const CreateTestModal = ({ onClose, onSuccess }) => {
@@ -18,6 +18,16 @@ export const CreateTestModal = ({ onClose, onSuccess }) => {
       marks: 1,
     },
   ]);
+
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
 
   const handleAddQuestion = () => {
     setQuestions([
@@ -38,25 +48,27 @@ export const CreateTestModal = ({ onClose, onSuccess }) => {
 
   const handleQuestionTextChange = (idx, text) => {
     const updated = [...questions];
-    updated[idx].questionText = text;
+    updated[idx] = { ...updated[idx], questionText: text };
     setQuestions(updated);
   };
 
   const handleOptionChange = (qIdx, optIdx, text) => {
     const updated = [...questions];
-    updated[qIdx].options[optIdx] = text;
+    const nextOptions = [...updated[qIdx].options];
+    nextOptions[optIdx] = text;
+    updated[qIdx] = { ...updated[qIdx], options: nextOptions };
     setQuestions(updated);
   };
 
   const handleCorrectAnswerChange = (qIdx, optIdx) => {
     const updated = [...questions];
-    updated[qIdx].correctAnswer = optIdx;
+    updated[qIdx] = { ...updated[qIdx], correctAnswer: optIdx };
     setQuestions(updated);
   };
 
   const handleMarksChange = (qIdx, marks) => {
     const updated = [...questions];
-    updated[qIdx].marks = Math.max(1, Number(marks) || 1);
+    updated[qIdx] = { ...updated[qIdx], marks: Math.max(1, Number(marks) || 1) };
     setQuestions(updated);
   };
 
@@ -64,7 +76,6 @@ export const CreateTestModal = ({ onClose, onSuccess }) => {
     e.preventDefault();
     setError("");
 
-    // Validate questions
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];
       if (!q.questionText.trim()) {
@@ -73,7 +84,9 @@ export const CreateTestModal = ({ onClose, onSuccess }) => {
       }
       for (let j = 0; j < q.options.length; j++) {
         if (!q.options[j].trim()) {
-          setError(`Question #${i + 1}, Option ${String.fromCharCode(65 + j)} cannot be empty.`);
+          setError(
+            `Question #${i + 1}, Option ${String.fromCharCode(65 + j)} cannot be empty.`
+          );
           return;
         }
       }
@@ -104,276 +117,328 @@ export const CreateTestModal = ({ onClose, onSuccess }) => {
   const totalMarks = questions.reduce((acc, q) => acc + (q.marks || 1), 0);
 
   return (
-    <div style={{
-      position: "fixed",
-      inset: 0,
-      zIndex: 200,
-      background: "rgba(10, 10, 10, 0.85)",
-      backdropFilter: "blur(14px)",
-      WebkitBackdropFilter: "blur(14px)",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      padding: "20px",
-    }}>
-      <div className="glass-panel" style={{
-        maxWidth: "800px",
-        width: "100%",
-        maxHeight: "90vh",
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-        background: "#1a1a1a",
-        border: "1px solid var(--border-strong)",
-      }}>
-        {/* Modal Header */}
-        <div style={{
-          padding: "20px 28px",
-          borderBottom: "1px solid var(--border-subtle)",
+    <div
+      className="modal-backdrop"
+      style={{ zIndex: 200 }}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="create-test-title"
+    >
+      <div
+        className="modal-panel"
+        style={{
+          maxWidth: "820px",
+          maxHeight: "90vh",
           display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          background: "#181818",
-        }}>
+          flexDirection: "column",
+          overflow: "hidden",
+        }}
+      >
+        {/* Pinned Modal Header */}
+        <div
+          style={{
+            padding: "18px 24px",
+            borderBottom: "1px solid var(--border-subtle)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            background: "#ffffff",
+            flexShrink: 0,
+          }}
+        >
           <div>
-            <h2 style={{ fontSize: "1.35rem", fontWeight: 700, color: "#fff" }}>Create Proctored MCQ Assessment</h2>
-            <p style={{ fontSize: "0.85rem", color: "var(--text-secondary)", marginTop: "2px" }}>
-              Configure questions, answers, and time parameters
+            <h2
+              id="create-test-title"
+              style={{ fontSize: "1.2rem", fontWeight: 700, color: "var(--text-primary)" }}
+            >
+              Create Proctored MCQ Assessment
+            </h2>
+            <p style={{ fontSize: "0.84rem", color: "var(--text-secondary)", marginTop: "2px" }}>
+              Configure exam metadata, questions, and correct answer keys
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            style={{
-              padding: "6px",
-              borderRadius: "50%",
-              color: "var(--text-muted)",
-              transition: "all var(--transition-fast)",
-            }}
+            aria-label="Close modal"
+            className="btn-ghost"
+            style={{ padding: "6px", borderRadius: "var(--radius-full)" }}
           >
             <X size={20} />
           </button>
         </div>
 
-        {/* Scrollable Form Body */}
-        <form onSubmit={handleSubmit} style={{ overflowY: "auto", padding: "28px", flex: 1 }}>
-          {error && (
-            <div style={{
-              background: "rgba(239, 68, 68, 0.12)",
-              border: "1px solid rgba(239, 68, 68, 0.3)",
-              borderRadius: "var(--radius-md)",
-              padding: "12px",
-              color: "#fca5a5",
-              fontSize: "0.875rem",
-              marginBottom: "20px",
-            }}>
-              {error}
-            </div>
-          )}
-
-          {/* Test Metadata */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px", marginBottom: "20px" }}>
-            <div style={{ gridColumn: "span 2" }}>
-              <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: "6px", color: "var(--text-secondary)" }}>
-                Assessment Title
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="e.g. Distributed Systems & Concurrency Midterm"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="form-input"
-              />
-            </div>
-
-            <div style={{ gridColumn: "span 2" }}>
-              <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: "6px", color: "var(--text-secondary)" }}>
-                Instructions / Description (Optional)
-              </label>
-              <textarea
-                placeholder="Brief instructions for candidates regarding proctoring rules..."
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="form-input"
-                rows={2}
-                style={{ resize: "vertical" }}
-              />
-            </div>
-
-            <div>
-              <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: "6px", color: "var(--text-secondary)" }}>
-                Duration (Minutes)
-              </label>
-              <input
-                type="number"
-                min={1}
-                required
-                value={duration}
-                onChange={(e) => setDuration(e.target.value)}
-                className="form-input"
-              />
-            </div>
-
-            <div>
-              <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: "6px", color: "var(--text-secondary)" }}>
-                Max Allowed Attempts per Candidate
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={5}
-                required
-                value={maxAttempts}
-                onChange={(e) => setMaxAttempts(e.target.value)}
-                className="form-input"
-              />
-            </div>
-          </div>
-
-          {/* Questions Header */}
-          <div style={{
+        <form
+          onSubmit={handleSubmit}
+          style={{
             display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            margin: "24px 0 16px",
-            paddingBottom: "10px",
-            borderBottom: "1px solid var(--border-subtle)",
-          }}>
-            <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#fff" }}>
-              Questions ({questions.length}) — Total Marks: <span style={{ color: "#c084fc" }}>{totalMarks}</span>
-            </h3>
-            <button
-              type="button"
-              onClick={handleAddQuestion}
-              className="btn-secondary"
-              style={{ padding: "6px 14px", fontSize: "0.85rem" }}
-            >
-              <Plus size={15} />
-              Add Question
-            </button>
-          </div>
+            flexDirection: "column",
+            overflow: "hidden",
+            flex: 1,
+            minHeight: 0,
+          }}
+        >
+          {/* Scrollable Form Body */}
+          <div
+            style={{
+              overflowY: "auto",
+              padding: "22px 24px",
+              flex: 1,
+              background: "var(--bg-primary)",
+            }}
+          >
+            {error && (
+              <div role="alert" className="alert alert-danger" style={{ marginBottom: "18px" }}>
+                <AlertCircle size={17} style={{ flexShrink: 0, marginTop: "1px" }} />
+                <span>{error}</span>
+              </div>
+            )}
 
-          {/* Questions List */}
-          <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
-            {questions.map((q, qIdx) => (
-              <div
-                key={qIdx}
-                style={{
-                  background: "#151515",
-                  border: "1px solid var(--border-strong)",
-                  borderRadius: "var(--radius-lg)",
-                  padding: "20px",
-                }}
-              >
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px" }}>
-                  <span style={{ fontWeight: 700, fontSize: "0.95rem", color: "#c084fc" }}>
-                    Question #{qIdx + 1}
-                  </span>
-                  <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span style={{ fontSize: "0.8rem", color: "var(--text-muted)" }}>Marks:</span>
-                      <input
-                        type="number"
-                        min={1}
-                        value={q.marks}
-                        onChange={(e) => handleMarksChange(qIdx, e.target.value)}
-                        style={{
-                          width: "50px",
-                          padding: "4px 8px",
-                          background: "#1c1c1c",
-                          border: "1px solid var(--border-strong)",
-                          borderRadius: "var(--radius-sm)",
-                          color: "#fff",
-                          textAlign: "center",
-                        }}
-                      />
-                    </div>
-                    {questions.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveQuestion(qIdx)}
-                        style={{ color: "#ef4444", padding: "4px" }}
-                        title="Delete Question"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    )}
-                  </div>
+            {/* Test Metadata Card */}
+            <div className="surface-card" style={{ padding: "20px", marginBottom: "20px" }}>
+              <div className="grid-2">
+                <div className="span-2-mobile-reset" style={{ gridColumn: "span 2" }}>
+                  <label htmlFor="test-title-input" className="form-label">
+                    Assessment Title
+                  </label>
+                  <input
+                    id="test-title-input"
+                    type="text"
+                    required
+                    placeholder="e.g. Distributed Systems & Concurrency Midterm"
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    className="form-input"
+                  />
                 </div>
 
-                {/* Question Text */}
-                <input
-                  type="text"
-                  required
-                  placeholder="Enter multiple-choice question prompt here..."
-                  value={q.questionText}
-                  onChange={(e) => handleQuestionTextChange(qIdx, e.target.value)}
-                  className="form-input"
-                  style={{ marginBottom: "14px" }}
-                />
-
-                {/* Options List */}
-                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                  {q.options.map((opt, optIdx) => (
-                    <div
-                      key={optIdx}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: "8px",
-                        background: q.correctAnswer === optIdx ? "rgba(52, 211, 153, 0.12)" : "#1a1a1a",
-                        border: `1px solid ${q.correctAnswer === optIdx ? "var(--success)" : "var(--border-strong)"}`,
-                        borderRadius: "var(--radius-md)",
-                        padding: "6px 10px",
-                        transition: "all var(--transition-fast)",
-                      }}
-                    >
-                      <input
-                        type="radio"
-                        name={`correct_answer_${qIdx}`}
-                        checked={q.correctAnswer === optIdx}
-                        onChange={() => handleCorrectAnswerChange(qIdx, optIdx)}
-                        title="Mark as correct answer"
-                        style={{ accentColor: "var(--success)", cursor: "pointer" }}
-                      />
-                      <span style={{ fontSize: "0.8rem", fontWeight: 700, color: "var(--text-muted)" }}>
-                        {String.fromCharCode(65 + optIdx)}.
-                      </span>
-                      <input
-                        type="text"
-                        required
-                        placeholder={`Option ${String.fromCharCode(65 + optIdx)}`}
-                        value={opt}
-                        onChange={(e) => handleOptionChange(qIdx, optIdx, e.target.value)}
-                        style={{
-                          flex: 1,
-                          background: "transparent",
-                          border: "none",
-                          color: "#fff",
-                          fontSize: "0.875rem",
-                          outline: "none",
-                        }}
-                      />
-                    </div>
-                  ))}
+                <div className="span-2-mobile-reset" style={{ gridColumn: "span 2" }}>
+                  <label htmlFor="test-desc-input" className="form-label">
+                    Instructions / Description (Optional)
+                  </label>
+                  <textarea
+                    id="test-desc-input"
+                    placeholder="Brief instructions for candidates regarding proctoring rules..."
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className="form-input"
+                    rows={2}
+                    style={{ resize: "vertical" }}
+                  />
                 </div>
-                <div style={{ fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "8px" }}>
-                  💡 Click the radio button next to an option to mark it as the correct answer.
+
+                <div>
+                  <label htmlFor="test-duration-input" className="form-label">
+                    Duration (Minutes)
+                  </label>
+                  <input
+                    id="test-duration-input"
+                    type="number"
+                    min={1}
+                    required
+                    value={duration}
+                    onChange={(e) => setDuration(e.target.value)}
+                    className="form-input"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="test-attempts-input" className="form-label">
+                    Max Allowed Attempts per Candidate
+                  </label>
+                  <input
+                    id="test-attempts-input"
+                    type="number"
+                    min={1}
+                    max={5}
+                    required
+                    value={maxAttempts}
+                    onChange={(e) => setMaxAttempts(e.target.value)}
+                    className="form-input"
+                  />
                 </div>
               </div>
-            ))}
+            </div>
+
+            {/* Questions Section Header */}
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+                marginBottom: "14px",
+              }}
+            >
+              <h3 style={{ fontSize: "1.05rem", fontWeight: 700, color: "var(--text-primary)" }}>
+                Questions ({questions.length}) — Total Marks:{" "}
+                <span style={{ color: "var(--brand-primary)" }}>{totalMarks}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={handleAddQuestion}
+                className="btn-secondary"
+                style={{ padding: "7px 14px", fontSize: "0.83rem" }}
+              >
+                <Plus size={15} />
+                Add Question
+              </button>
+            </div>
+
+            {/* Questions List */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
+              {questions.map((q, qIdx) => (
+                <div key={qIdx} className="surface-card" style={{ padding: "18px 20px" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      marginBottom: "12px",
+                    }}
+                  >
+                    <span style={{ fontWeight: 700, fontSize: "0.92rem", color: "var(--brand-primary)" }}>
+                      Question #{qIdx + 1}
+                    </span>
+
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                      <label
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "6px",
+                          fontSize: "0.8rem",
+                          color: "var(--text-secondary)",
+                          fontWeight: 600,
+                        }}
+                      >
+                        <span>Marks:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          aria-label={`Marks for Question ${qIdx + 1}`}
+                          value={q.marks}
+                          onChange={(e) => handleMarksChange(qIdx, e.target.value)}
+                          style={{
+                            width: "56px",
+                            padding: "4px 8px",
+                            background: "var(--bg-primary)",
+                            border: "1px solid var(--border-strong)",
+                            borderRadius: "var(--radius-sm)",
+                            color: "var(--text-primary)",
+                            textAlign: "center",
+                            fontWeight: 600,
+                          }}
+                        />
+                      </label>
+
+                      {questions.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveQuestion(qIdx)}
+                          className="btn-ghost"
+                          style={{ color: "var(--danger)", padding: "5px" }}
+                          title="Delete Question"
+                          aria-label={`Delete Question ${qIdx + 1}`}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Question Prompt */}
+                  <input
+                    type="text"
+                    required
+                    aria-label={`Question ${qIdx + 1} prompt`}
+                    placeholder="Enter multiple-choice question prompt here..."
+                    value={q.questionText}
+                    onChange={(e) => handleQuestionTextChange(qIdx, e.target.value)}
+                    className="form-input"
+                    style={{ marginBottom: "14px" }}
+                  />
+
+                  {/* Options */}
+                  <div className="grid-2" style={{ gap: "10px" }}>
+                    {q.options.map((opt, optIdx) => {
+                      const isCorrect = q.correctAnswer === optIdx;
+                      const letter = String.fromCharCode(65 + optIdx);
+                      return (
+                        <div
+                          key={optIdx}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "8px",
+                            background: isCorrect ? "var(--success-bg)" : "var(--bg-primary)",
+                            border: `1px solid ${isCorrect ? "var(--success-border)" : "var(--border-strong)"}`,
+                            borderRadius: "var(--radius-md)",
+                            padding: "8px 12px",
+                          }}
+                        >
+                          <input
+                            type="radio"
+                            name={`correct_answer_${qIdx}`}
+                            aria-label={`Mark Option ${letter} as correct answer for Question ${qIdx + 1}`}
+                            checked={isCorrect}
+                            onChange={() => handleCorrectAnswerChange(qIdx, optIdx)}
+                            title="Mark as correct answer"
+                            style={{ accentColor: "var(--success)", cursor: "pointer" }}
+                          />
+                          <span
+                            style={{
+                              fontSize: "0.8rem",
+                              fontWeight: 700,
+                              color: isCorrect ? "var(--success-text)" : "var(--text-muted)",
+                            }}
+                          >
+                            {letter}.
+                          </span>
+                          <input
+                            type="text"
+                            required
+                            aria-label={`Question ${qIdx + 1} Option ${letter}`}
+                            placeholder={`Option ${letter}`}
+                            value={opt}
+                            onChange={(e) => handleOptionChange(qIdx, optIdx, e.target.value)}
+                            style={{
+                              flex: 1,
+                              minWidth: 0,
+                              background: "transparent",
+                              border: "none",
+                              color: "var(--text-primary)",
+                              fontSize: "0.875rem",
+                              outline: "none",
+                            }}
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ fontSize: "0.76rem", color: "var(--text-muted)", marginTop: "8px" }}>
+                    Select the radio button next to an option to mark it as the correct answer.
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
 
-          {/* Modal Actions */}
-          <div style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "flex-end",
-            gap: "12px",
-            marginTop: "30px",
-            paddingTop: "16px",
-            borderTop: "1px solid var(--border-subtle)",
-          }}>
+          {/* Pinned Modal Footer Actions */}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "flex-end",
+              gap: "10px",
+              padding: "14px 24px",
+              borderTop: "1px solid var(--border-subtle)",
+              background: "#ffffff",
+              flexShrink: 0,
+            }}
+          >
             <button type="button" onClick={onClose} className="btn-secondary">
               Cancel
             </button>
@@ -383,7 +448,7 @@ export const CreateTestModal = ({ onClose, onSuccess }) => {
               className="btn-primary"
               style={{ minWidth: "160px" }}
             >
-              {loading ? "Publishing..." : "Publish Assessment"}
+              {loading ? "Publishing…" : "Publish Assessment"}
             </button>
           </div>
         </form>

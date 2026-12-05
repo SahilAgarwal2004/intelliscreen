@@ -1,140 +1,142 @@
-import { Shield, LogOut, User, Layers } from "lucide-react";
+import { LogOut, User, Layers } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { BrandLogo } from "./BrandLogo";
 
 export const Navbar = ({ currentView, setCurrentView }) => {
   const { user, isAuthenticated, logout } = useAuth();
 
   return (
-    <header style={{
-      position: "sticky",
-      top: 0,
-      zIndex: 100,
-      background: "rgba(17, 17, 17, 0.88)",
-      backdropFilter: "blur(20px)",
-      WebkitBackdropFilter: "blur(20px)",
-      borderBottom: "1px solid var(--border-subtle)",
-      padding: "14px 28px",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "space-between",
-    }}>
-      {/* Brand Logo */}
-      <div 
-        onClick={() => setCurrentView("landing")}
-        style={{ display: "flex", alignItems: "center", gap: "10px", cursor: "pointer" }}
-      >
-        <div style={{
-          width: "36px",
-          height: "36px",
-          borderRadius: "10px",
-          background: "linear-gradient(135deg, #7c3aed 0%, #c026d3 100%)",
+    <header
+      style={{
+        position: "sticky",
+        top: 0,
+        zIndex: 100,
+        background: "var(--bg-header)",
+        backdropFilter: "blur(8px)",
+        WebkitBackdropFilter: "blur(8px)",
+        borderBottom: "1px solid var(--border-subtle)",
+      }}
+    >
+      <div
+        style={{
+          maxWidth: "1180px",
+          margin: "0 auto",
+          padding: "12px 24px",
           display: "flex",
+          flexWrap: "wrap",
           alignItems: "center",
-          justifyContent: "center",
-          boxShadow: "0 0 18px rgba(124, 58, 237, 0.45)",
-        }}>
-          <Shield size={20} color="#fff" />
-        </div>
-        <div>
-          <span style={{ fontWeight: 800, fontSize: "1.2rem", letterSpacing: "-0.02em" }}>
-            Intelli<span className="text-gradient">Screen</span>
-          </span>
-          <span style={{
-            fontSize: "0.65rem",
-            background: "rgba(124, 58, 237, 0.15)",
-            color: "#c084fc",
-            border: "1px solid rgba(124, 58, 237, 0.3)",
-            padding: "2px 6px",
-            borderRadius: "4px",
-            marginLeft: "8px",
-            fontWeight: 700,
-            textTransform: "uppercase",
-          }}>AI PROCTOR</span>
-        </div>
-      </div>
+          justifyContent: "space-between",
+          gap: "12px",
+        }}
+      >
+        {/* Brand Logo */}
+        <button
+          type="button"
+          onClick={() => setCurrentView("landing")}
+          aria-label="IntelliScreen home"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            textAlign: "left",
+            padding: "2px 4px",
+            borderRadius: "var(--radius-md)",
+          }}
+        >
+          <BrandLogo size="md" />
+        </button>
 
-      {/* Navigation Links */}
-      <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
-        {isAuthenticated ? (
-          <>
-            <button
-              onClick={() => setCurrentView("dashboard")}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "8px 14px",
-                borderRadius: "var(--radius-md)",
-                background: currentView === "dashboard" ? "rgba(124, 58, 237, 0.16)" : "transparent",
-                color: currentView === "dashboard" ? "#e879f9" : "var(--text-secondary)",
-                border: currentView === "dashboard" ? "1px solid rgba(124, 58, 237, 0.3)" : "1px solid transparent",
-                fontWeight: 600,
-                fontSize: "0.9rem",
-                transition: "all var(--transition-fast)",
-              }}
-            >
-              <Layers size={16} />
-              Tests & Exams
-            </button>
+        {/* Navigation Actions */}
+        <nav
+          aria-label="Main navigation"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "10px",
+            flexWrap: "wrap",
+          }}
+        >
+          {isAuthenticated ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setCurrentView("dashboard")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "6px",
+                  padding: "8px 13px",
+                  borderRadius: "var(--radius-md)",
+                  background: currentView === "dashboard" ? "var(--brand-tint)" : "transparent",
+                  color: currentView === "dashboard" ? "var(--brand-primary)" : "var(--text-secondary)",
+                  border: `1px solid ${currentView === "dashboard" ? "var(--brand-border)" : "transparent"}`,
+                  fontWeight: 600,
+                  fontSize: "0.875rem",
+                  transition: "all var(--transition-fast)",
+                }}
+              >
+                <Layers size={15} />
+                Tests & Exams
+              </button>
 
-            {/* User Role Badge */}
-            <div style={{
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              padding: "6px 14px",
-              background: "#1c1c1c",
-              border: "1px solid var(--border-strong)",
-              borderRadius: "var(--radius-full)",
-              fontSize: "0.85rem",
-            }}>
-              <User size={14} color="#c084fc" />
-              <span style={{ fontWeight: 600, color: "#fff" }}>{user?.name}</span>
-              <span className={`badge ${user?.role === "admin" ? "badge-danger" : "badge-indigo"}`} style={{ fontSize: "0.65rem", padding: "2px 6px" }}>
-                {user?.role}
-              </span>
-            </div>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  padding: "5px 12px",
+                  background: "var(--bg-primary)",
+                  border: "1px solid var(--border-subtle)",
+                  borderRadius: "var(--radius-full)",
+                  fontSize: "0.83rem",
+                }}
+              >
+                <User size={14} color="var(--brand-primary)" />
+                <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>{user?.name}</span>
+                <span
+                  className={`badge ${user?.role === "admin" ? "badge-danger" : "badge-indigo"}`}
+                  style={{ fontSize: "0.64rem", padding: "2px 7px" }}
+                >
+                  {user?.role}
+                </span>
+              </div>
 
-            {/* Logout */}
-            <button
-              onClick={() => {
-                logout();
-                setCurrentView("landing");
-              }}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "6px",
-                padding: "8px 12px",
-                color: "var(--text-muted)",
-                fontSize: "0.85rem",
-                borderRadius: "var(--radius-md)",
-                transition: "color var(--transition-fast)",
-              }}
-              onMouseEnter={(e) => e.currentTarget.style.color = "#f87171"}
-              onMouseLeave={(e) => e.currentTarget.style.color = "var(--text-muted)"}
-            >
-              <LogOut size={16} />
-            </button>
-          </>
-        ) : (
-          <>
-            <button
-              onClick={() => setCurrentView("auth")}
-              className="btn-secondary"
-              style={{ padding: "8px 16px", fontSize: "0.875rem" }}
-            >
-              Educator Login
-            </button>
-            <button
-              onClick={() => setCurrentView("candidate_entry")}
-              className="btn-primary"
-              style={{ padding: "8px 18px", fontSize: "0.875rem" }}
-            >
-              Candidate Portal
-            </button>
-          </>
-        )}
+              {/* Keep Logout as the final button in <header> for accessibility and E2E selectors */}
+              <button
+                type="button"
+                onClick={() => {
+                  logout();
+                  setCurrentView("landing");
+                }}
+                aria-label="Sign out"
+                title="Sign out"
+                className="btn-ghost"
+                style={{ padding: "8px 10px", fontSize: "0.83rem" }}
+              >
+                <LogOut size={16} />
+                <span>Sign out</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setCurrentView("auth")}
+                className="btn-secondary"
+                style={{ padding: "8px 15px", fontSize: "0.875rem" }}
+              >
+                Educator Login
+              </button>
+              <button
+                type="button"
+                onClick={() => setCurrentView("candidate_entry")}
+                className="btn-primary"
+                style={{ padding: "8px 16px", fontSize: "0.875rem" }}
+              >
+                Candidate Portal
+              </button>
+            </>
+          )}
+        </nav>
       </div>
     </header>
   );

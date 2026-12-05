@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import {
-  Shield,
   Camera,
   AlertCircle,
   ArrowRight,
@@ -9,53 +8,98 @@ import {
   RefreshCw,
   UserCheck,
   User,
+  Eye,
 } from "lucide-react";
 import { candidateApi } from "../api/client";
+import { BrandMark } from "../components/BrandLogo";
 
 // ─── Step constants ──────────────────────────────────────────────────────────
-const STEP_CODE    = 1;   // Enter invitation code
-const STEP_INFO    = 2;   // Candidate details
-const STEP_CAMERA  = 3;   // Grant camera + capture photo
-const STEP_CONFIRM = 4;   // "Is this you?" confirmation
-const STEP_READY   = 5;   // About to start (submit happens here)
+const STEP_CODE = 1; // Enter invitation code
+const STEP_INFO = 2; // Candidate details
+const STEP_CAMERA = 3; // Grant camera + capture photo
+const STEP_CONFIRM = 4; // "Is this you?" confirmation
+const STEP_READY = 5; // About to start (submit happens here)
 
 const StepIndicator = ({ step }) => (
-  <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", marginBottom: "28px" }}>
+  <nav
+    aria-label="Check-in steps"
+    style={{
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: "8px",
+      marginBottom: "28px",
+      flexWrap: "wrap",
+    }}
+  >
     {[
-      { n: 1, label: "Code"    },
-      { n: 2, label: "Info"    },
-      { n: 3, label: "Camera"  },
+      { n: 1, label: "Code" },
+      { n: 2, label: "Info" },
+      { n: 3, label: "Camera" },
       { n: 4, label: "Confirm" },
-      { n: 5, label: "Start"   },
-    ].map(({ n, label }, i, arr) => (
-      <React.Fragment key={n}>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
-          <div style={{
-            width: "32px", height: "32px", borderRadius: "50%",
-            display: "flex", alignItems: "center", justifyContent: "center",
-            fontSize: "0.8rem", fontWeight: 700,
-            background: step === n
-              ? "linear-gradient(135deg, #7c3aed, #c026d3)"
-              : step > n ? "rgba(52,211,153,0.25)" : "rgba(255,255,255,0.08)",
-            border: step === n ? "none" : step > n ? "1px solid #34d399" : "1px solid rgba(255,255,255,0.15)",
-            color: step === n ? "#fff" : step > n ? "#34d399" : "var(--text-muted)",
-          }}>
-            {step > n ? "✓" : n}
+      { n: 5, label: "Start" },
+    ].map(({ n, label }, i, arr) => {
+      const isActive = step === n;
+      const isDone = step > n;
+      return (
+        <React.Fragment key={n}>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "5px", minWidth: "46px" }}>
+            <div
+              style={{
+                width: "32px",
+                height: "32px",
+                borderRadius: "50%",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                fontSize: "0.8rem",
+                fontWeight: 700,
+                background: isActive
+                  ? "var(--brand-primary)"
+                  : isDone
+                  ? "var(--success-bg)"
+                  : "#ffffff",
+                border: isActive
+                  ? "1px solid var(--brand-primary)"
+                  : isDone
+                  ? "1px solid var(--success)"
+                  : "1px solid var(--border-strong)",
+                color: isActive ? "#ffffff" : isDone ? "var(--success-text)" : "var(--text-muted)",
+                boxShadow: isActive ? "0 0 0 3px var(--brand-ring)" : "none",
+              }}
+            >
+              {isDone ? "✓" : n}
+            </div>
+            <span
+              style={{
+                fontSize: "0.72rem",
+                fontWeight: isActive ? 700 : 500,
+                color: isActive
+                  ? "var(--brand-primary)"
+                  : isDone
+                  ? "var(--text-primary)"
+                  : "var(--text-muted)",
+              }}
+            >
+              {label}
+            </span>
           </div>
-          <span style={{ fontSize: "0.68rem", color: step >= n ? "var(--text-secondary)" : "var(--text-muted)" }}>
-            {label}
-          </span>
-        </div>
-        {i < arr.length - 1 && (
-          <div style={{
-            flex: 1, height: "1px", maxWidth: "40px",
-            background: step > n ? "rgba(52,211,153,0.4)" : "rgba(255,255,255,0.1)",
-            marginBottom: "18px",
-          }} />
-        )}
-      </React.Fragment>
-    ))}
-  </div>
+          {i < arr.length - 1 && (
+            <div
+              style={{
+                flex: 1,
+                height: "2px",
+                minWidth: "16px",
+                maxWidth: "48px",
+                background: isDone ? "var(--success-border)" : "var(--border-subtle)",
+                marginBottom: "20px",
+              }}
+            />
+          )}
+        </React.Fragment>
+      );
+    })}
+  </nav>
 );
 
 export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
@@ -63,18 +107,18 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
 
   // Step 1 state
   const [shareableLink, setShareableLink] = useState(initialShareableLink || "");
-  const [testInfo, setTestInfo]           = useState(null);
+  const [testInfo, setTestInfo] = useState(null);
 
   // Step 2 state
-  const [candidateName,  setCandidateName]  = useState("");
+  const [candidateName, setCandidateName] = useState("");
   const [candidateEmail, setCandidateEmail] = useState("");
   const [candidatePhone, setCandidatePhone] = useState("");
 
   // Step 3 state
-  const [cameraGranted,  setCameraGranted]  = useState(false);
-  const [micGranted,     setMicGranted]     = useState(false);
-  const [captureState,   setCaptureState]   = useState("idle"); // idle | validating | capturing | captured | failed
-  const [baselinePhoto,  setBaselinePhoto]  = useState(null);
+  const [cameraGranted, setCameraGranted] = useState(false);
+  const [micGranted, setMicGranted] = useState(false);
+  const [captureState, setCaptureState] = useState("idle"); // idle | validating | capturing | captured | failed
+  const [baselinePhoto, setBaselinePhoto] = useState(null);
   const [baselineStatus, setBaselineStatus] = useState({
     valid: false,
     code: "IDLE",
@@ -89,12 +133,12 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
     message: "Look naturally at the screen to calibrate gaze tolerance.",
   });
 
-  const [error,   setError]   = useState("");
+  const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
   const previewVideoRef = useRef(null);
   const calibrationVideoRef = useRef(null);
-  const mediaStreamRef  = useRef(null);
+  const mediaStreamRef = useRef(null);
   const stableValidCountRef = useRef(0);
   const captureInFlightRef = useRef(false);
 
@@ -190,69 +234,72 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
     [captureFromVideo]
   );
 
-  const captureAndValidatePhoto = useCallback(async ({ isAuto = false } = {}) => {
-    if (captureInFlightRef.current) return false;
-    const snapshot = captureSnapshotDataUrl();
-    if (!snapshot) {
-      setCaptureState("failed");
-      setBaselineStatus({
-        valid: false,
-        code: "CAMERA_NOT_READY",
-        message: "Camera feed is initializing. Please wait a moment and try again.",
-      });
-      return false;
-    }
-
-    captureInFlightRef.current = true;
-    setCaptureState("capturing");
-    if (!isAuto) setError("");
-
-    try {
-      const res = await candidateApi.validateBaseline(snapshot);
-      const validation = res?.data;
-      if (validation?.valid) {
-        setBaselinePhoto(snapshot);
-        setPhotoConfirmed(false);
-        setCaptureState("captured");
+  const captureAndValidatePhoto = useCallback(
+    async ({ isAuto = false } = {}) => {
+      if (captureInFlightRef.current) return false;
+      const snapshot = captureSnapshotDataUrl();
+      if (!snapshot) {
+        setCaptureState("failed");
         setBaselineStatus({
-          valid: true,
-          code: "VALID",
-          message: "Identity baseline photo verified and captured.",
+          valid: false,
+          code: "CAMERA_NOT_READY",
+          message: "Camera feed is initializing. Please wait a moment and try again.",
         });
-        setError("");
-        return true;
+        return false;
       }
 
-      stableValidCountRef.current = 0;
-      setBaselinePhoto(null);
-      setPhotoConfirmed(false);
-      setCaptureState("failed");
-      const rejectMsg =
-        validation?.message || "Face not clearly visible. Please remove any obstructions.";
-      setBaselineStatus({
-        valid: false,
-        code: validation?.code || "INVALID_BASELINE",
-        message: rejectMsg,
-      });
-      if (!isAuto) setError(rejectMsg);
-      return false;
-    } catch (err) {
-      stableValidCountRef.current = 0;
-      setBaselinePhoto(null);
-      setPhotoConfirmed(false);
-      setCaptureState("failed");
-      const errMsg = err.message || "Unable to verify identity photo with AI proctoring service.";
-      setBaselineStatus({
-        valid: false,
-        code: "VALIDATION_ERROR",
-        message: errMsg,
-      });
-      if (!isAuto) setError(errMsg);
-      return false;
-    } finally {
-      captureInFlightRef.current = false;
-    }
-  }, [captureSnapshotDataUrl]);
+      captureInFlightRef.current = true;
+      setCaptureState("capturing");
+      if (!isAuto) setError("");
+
+      try {
+        const res = await candidateApi.validateBaseline(snapshot);
+        const validation = res?.data;
+        if (validation?.valid) {
+          setBaselinePhoto(snapshot);
+          setPhotoConfirmed(false);
+          setCaptureState("captured");
+          setBaselineStatus({
+            valid: true,
+            code: "VALID",
+            message: "Identity baseline photo verified and captured.",
+          });
+          setError("");
+          return true;
+        }
+
+        stableValidCountRef.current = 0;
+        setBaselinePhoto(null);
+        setPhotoConfirmed(false);
+        setCaptureState("failed");
+        const rejectMsg =
+          validation?.message || "Face not clearly visible. Please remove any obstructions.";
+        setBaselineStatus({
+          valid: false,
+          code: validation?.code || "INVALID_BASELINE",
+          message: rejectMsg,
+        });
+        if (!isAuto) setError(rejectMsg);
+        return false;
+      } catch (err) {
+        stableValidCountRef.current = 0;
+        setBaselinePhoto(null);
+        setPhotoConfirmed(false);
+        setCaptureState("failed");
+        const errMsg = err.message || "Unable to verify identity photo with AI proctoring service.";
+        setBaselineStatus({
+          valid: false,
+          code: "VALIDATION_ERROR",
+          message: errMsg,
+        });
+        if (!isAuto) setError(errMsg);
+        return false;
+      } finally {
+        captureInFlightRef.current = false;
+      }
+    },
+    [captureSnapshotDataUrl]
+  );
 
   // Live preview validation loop (~1.5 FPS) with 2-frame stability window before auto-capture
   useEffect(() => {
@@ -510,9 +557,9 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
     try {
       const res = await candidateApi.startAttempt({
         shareableLink: cleanCode,
-        name:          candidateName.trim(),
-        email:         candidateEmail.trim(),
-        phone:         candidatePhone.trim() || undefined,
+        name: candidateName.trim(),
+        email: candidateEmail.trim(),
+        phone: candidatePhone.trim() || undefined,
         baselinePhoto,
         calibrationFrames: calibrationFrames.length > 0 ? calibrationFrames : undefined,
       });
@@ -547,23 +594,24 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
   // ── Render ────────────────────────────────────────────────────────────────
 
   return (
-    <div style={{ maxWidth: "760px", margin: "40px auto 100px", padding: "0 24px" }}>
-
+    <div className="container-narrow">
       {/* Header */}
-      <div style={{ textAlign: "center", marginBottom: "28px" }}>
-        <div style={{
-          width: "48px", height: "48px", borderRadius: "12px",
-          background: "linear-gradient(135deg, #7c3aed 0%, #c026d3 100%)",
-          display: "inline-flex", alignItems: "center", justifyContent: "center",
-          boxShadow: "0 0 24px rgba(124,58,237,0.45)", marginBottom: "14px",
-        }}>
-          <Shield size={24} color="#fff" />
+      <div style={{ textAlign: "center", marginBottom: "24px" }}>
+        <div style={{ display: "inline-flex", marginBottom: "12px" }}>
+          <BrandMark size={44} />
         </div>
-        <h1 style={{ fontSize: "1.85rem", fontWeight: 800, color: "#fff" }}>
+        <h1
+          style={{
+            fontSize: "1.65rem",
+            fontWeight: 800,
+            color: "var(--text-primary)",
+            letterSpacing: "-0.02em",
+          }}
+        >
           Candidate Assessment Check-In
         </h1>
-        <p style={{ color: "var(--text-secondary)", fontSize: "0.9rem", marginTop: "6px" }}>
-          Complete each step to begin your AI-proctored examination.
+        <p style={{ color: "var(--text-secondary)", fontSize: "0.9rem", marginTop: "4px" }}>
+          Complete each verification step to begin your AI-proctored examination.
         </p>
       </div>
 
@@ -571,40 +619,38 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
 
       {/* Global error */}
       {error && (
-        <div style={{
-          background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.3)",
-          borderRadius: "var(--radius-md)", padding: "14px 18px",
-          color: "#fca5a5", fontSize: "0.9rem",
-          display: "flex", alignItems: "center", gap: "10px", marginBottom: "20px",
-        }}>
-          <AlertCircle size={20} />
+        <div role="alert" className="alert alert-danger" style={{ marginBottom: "18px", alignItems: "center" }}>
+          <AlertCircle size={18} style={{ flexShrink: 0 }} />
           <span>{error}</span>
         </div>
       )}
 
       {/* ── STEP 1: Enter code ───────────────────────────────────────────── */}
       {step === STEP_CODE && (
-        <div className="glass-panel" style={{ padding: "32px", background: "#1a1a1a" }}>
-          <h3 style={{ fontSize: "1.15rem", fontWeight: 700, marginBottom: "8px", color: "#fff" }}>
+        <div className="surface-card" style={{ padding: "28px" }}>
+          <h2 style={{ fontSize: "1.125rem", fontWeight: 700, marginBottom: "6px", color: "var(--text-primary)" }}>
             Enter Assessment Invitation Code
-          </h3>
-          <p style={{ fontSize: "0.875rem", color: "var(--text-secondary)", marginBottom: "20px" }}>
-            Paste the invitation code or link shared by your institution or recruiter.
+          </h2>
+          <p style={{ fontSize: "0.875rem", color: "var(--text-secondary)", marginBottom: "18px" }}>
+            Paste the invitation code or full link shared by your institution or recruiter.
           </p>
-          <div style={{ display: "flex", gap: "10px" }}>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
             <input
               type="text"
+              aria-label="Assessment invitation code"
               placeholder="e.g. a19dbcf7cbec"
               value={shareableLink}
               onChange={(e) => setShareableLink(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && fetchTestDetails(shareableLink)}
               className="form-input"
-              style={{ flex: 1 }}
+              style={{ flex: "1 1 240px" }}
             />
             <button
+              type="button"
               onClick={() => fetchTestDetails(shareableLink)}
               disabled={loading || !shareableLink}
               className="btn-primary"
+              style={{ minWidth: "110px" }}
             >
               {loading ? "Searching…" : "Lookup"}
             </button>
@@ -614,105 +660,179 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
 
       {/* ── STEP 2: Candidate info ───────────────────────────────────────── */}
       {step === STEP_INFO && testInfo && (
-        <form onSubmit={handleInfoNext} style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+        <form onSubmit={handleInfoNext} style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
           {/* Test card */}
-          <div className="glass-panel" style={{ padding: "22px", border: "1px solid rgba(124,58,237,0.35)", background: "#1a1a1a" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "10px" }}>
+          <div
+            className="surface-card"
+            style={{
+              padding: "22px",
+              borderColor: "var(--brand-border)",
+              background: "#ffffff",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", marginBottom: "10px" }}>
               <div>
-                <span className="badge badge-indigo" style={{ marginBottom: "6px" }}>VERIFIED EXAM</span>
-                <h2 style={{ fontSize: "1.3rem", fontWeight: 800, color: "#fff" }}>{testInfo.title}</h2>
-                <p style={{ color: "var(--text-secondary)", fontSize: "0.88rem", marginTop: "4px" }}>
+                <span className="badge badge-indigo" style={{ marginBottom: "6px" }}>
+                  VERIFIED EXAM
+                </span>
+                <h2 style={{ fontSize: "1.25rem", fontWeight: 800, color: "var(--text-primary)" }}>
+                  {testInfo.title}
+                </h2>
+                <p style={{ color: "var(--text-secondary)", fontSize: "0.875rem", marginTop: "4px" }}>
                   {testInfo.description || "Answer all multiple-choice questions within the allocated time."}
                 </p>
               </div>
-              <button type="button" onClick={() => { setStep(STEP_CODE); setTestInfo(null); }}
-                style={{ fontSize: "0.8rem", color: "var(--text-muted)", textDecoration: "underline" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setStep(STEP_CODE);
+                  setTestInfo(null);
+                }}
+                className="btn-ghost"
+                style={{ fontSize: "0.8rem", padding: "4px 8px" }}
+              >
                 Change
               </button>
             </div>
-            <div style={{ display: "flex", gap: "18px", fontSize: "0.82rem", color: "var(--text-muted)", borderTop: "1px solid var(--border-subtle)", paddingTop: "12px" }}>
-              <span style={{ display: "flex", alignItems: "center", gap: "5px", color: "#e879f9" }}>
-                <Clock size={14} /><strong>{testInfo.durationMinutes} min</strong>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "10px 18px",
+                fontSize: "0.83rem",
+                color: "var(--text-secondary)",
+                borderTop: "1px solid var(--border-subtle)",
+                paddingTop: "12px",
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", color: "var(--brand-primary)" }}>
+                <Clock size={14} />
+                <strong>{testInfo.durationMinutes} min</strong>
               </span>
               <span>•</span>
-              <span><strong>{testInfo.questionsCount}</strong> Questions</span>
+              <span>
+                <strong>{testInfo.questionsCount}</strong> Questions
+              </span>
               <span>•</span>
-              <span><strong>{testInfo.totalMarks}</strong> Marks</span>
+              <span>
+                <strong>{testInfo.totalMarks}</strong> Marks
+              </span>
             </div>
           </div>
 
-          {/* Fields */}
-          <div className="glass-panel" style={{ padding: "26px", background: "#1a1a1a" }}>
-            <h3 style={{ fontSize: "1.1rem", fontWeight: 700, marginBottom: "16px", color: "#fff" }}>
+          {/* Candidate Fields */}
+          <div className="surface-card" style={{ padding: "24px" }}>
+            <h3 style={{ fontSize: "1.05rem", fontWeight: 700, marginBottom: "16px", color: "var(--text-primary)" }}>
               Candidate Information
             </h3>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "14px" }}>
-              <div style={{ gridColumn: "span 2" }}>
-                <label style={{ display: "block", fontSize: "0.83rem", fontWeight: 600, marginBottom: "6px", color: "var(--text-secondary)" }}>
+            <div className="grid-2" style={{ gap: "14px" }}>
+              <div className="span-2-mobile-reset" style={{ gridColumn: "span 2" }}>
+                <label htmlFor="cand-name" className="form-label">
                   Full Legal Name *
                 </label>
-                <input type="text" required placeholder="Jane Doe"
-                  value={candidateName} onChange={(e) => setCandidateName(e.target.value)}
-                  className="form-input" />
+                <input
+                  id="cand-name"
+                  type="text"
+                  required
+                  placeholder="Jane Doe"
+                  value={candidateName}
+                  onChange={(e) => setCandidateName(e.target.value)}
+                  className="form-input"
+                />
               </div>
               <div>
-                <label style={{ display: "block", fontSize: "0.83rem", fontWeight: 600, marginBottom: "6px", color: "var(--text-secondary)" }}>
+                <label htmlFor="cand-email" className="form-label">
                   Email Address *
                 </label>
-                <input type="email" required placeholder="jane@university.edu"
-                  value={candidateEmail} onChange={(e) => setCandidateEmail(e.target.value)}
-                  className="form-input" />
+                <input
+                  id="cand-email"
+                  type="email"
+                  required
+                  placeholder="jane@university.edu"
+                  value={candidateEmail}
+                  onChange={(e) => setCandidateEmail(e.target.value)}
+                  className="form-input"
+                />
               </div>
               <div>
-                <label style={{ display: "block", fontSize: "0.83rem", fontWeight: 600, marginBottom: "6px", color: "var(--text-secondary)" }}>
+                <label htmlFor="cand-phone" className="form-label">
                   Phone (Optional)
                 </label>
-                <input type="tel" placeholder="+1 555 000 0000"
-                  value={candidatePhone} onChange={(e) => setCandidatePhone(e.target.value)}
-                  className="form-input" />
+                <input
+                  id="cand-phone"
+                  type="tel"
+                  placeholder="+1 555 000 0000"
+                  value={candidatePhone}
+                  onChange={(e) => setCandidatePhone(e.target.value)}
+                  className="form-input"
+                />
               </div>
             </div>
           </div>
 
-          <button type="submit" className="btn-primary" style={{ padding: "14px", fontSize: "1rem" }}>
-            Continue to Camera Setup <ArrowRight size={18} />
+          <button type="submit" className="btn-primary" style={{ padding: "13px", fontSize: "0.95rem" }}>
+            Continue to Camera Setup <ArrowRight size={17} />
           </button>
         </form>
       )}
 
       {/* ── STEP 3: Camera + photo capture ──────────────────────────────── */}
       {step === STEP_CAMERA && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-          <div className="glass-panel" style={{ padding: "26px", background: "#1a1a1a" }}>
-            <h3 style={{ fontSize: "1.1rem", fontWeight: 700, marginBottom: "6px", color: "#fff" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+          <div className="surface-card" style={{ padding: "24px" }}>
+            <h2 style={{ fontSize: "1.1rem", fontWeight: 700, marginBottom: "6px", color: "var(--text-primary)" }}>
               Identity Photo & Hardware Check
-            </h3>
+            </h2>
             <p style={{ fontSize: "0.875rem", color: "var(--text-secondary)", marginBottom: "20px" }}>
-              IntelliScreen will take a reference photo to verify your identity throughout the exam.
-              Sit in a well-lit area and look directly at the camera.
+              IntelliScreen captures a baseline photo to verify your identity during the exam. Sit
+              in a well-lit area and look directly at the camera.
             </p>
 
-            <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr", gap: "20px", alignItems: "start" }}>
-              {/* Live camera feed */}
-              <div style={{
-                position: "relative", width: "100%", aspectRatio: "4/3",
-                background: "#141414", borderRadius: "var(--radius-md)", overflow: "hidden",
-                border: captureState === "captured" ? "2px solid #34d399" : "1px solid var(--border-strong)",
-              }}>
-                <video ref={previewVideoRef} muted playsInline
-                  style={{ width: "100%", height: "100%", objectFit: "cover", transform: "scaleX(-1)" }} />
+            <div className="camera-setup-grid">
+              {/* Live camera feed (video surface stays dark for legibility) */}
+              <div
+                style={{
+                  position: "relative",
+                  width: "100%",
+                  aspectRatio: "4/3",
+                  background: "#0f172a",
+                  borderRadius: "var(--radius-md)",
+                  overflow: "hidden",
+                  border:
+                    captureState === "captured"
+                      ? "2px solid var(--success)"
+                      : "1px solid var(--border-strong)",
+                }}
+              >
+                <video
+                  ref={previewVideoRef}
+                  muted
+                  playsInline
+                  style={{ width: "100%", height: "100%", objectFit: "cover", transform: "scaleX(-1)" }}
+                />
 
                 {/* Overlay face guide */}
                 {cameraGranted && captureState !== "captured" && (
-                  <div style={{
-                    position: "absolute", inset: 0, display: "flex",
-                    alignItems: "center", justifyContent: "center", pointerEvents: "none",
-                  }}>
-                    <div style={{
-                      width: "42%", aspectRatio: "3/4",
-                      border: `2px dashed ${baselineStatus.valid ? "#34d399" : "rgba(245, 158, 11, 0.75)"}`,
-                      borderRadius: "50%",
-                    }} />
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      pointerEvents: "none",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "42%",
+                        aspectRatio: "3/4",
+                        border: `2px dashed ${
+                          baselineStatus.valid ? "#34d399" : "rgba(251, 191, 36, 0.85)"
+                        }`,
+                        borderRadius: "50%",
+                      }}
+                    />
                   </div>
                 )}
 
@@ -725,12 +845,16 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
                       bottom: "10px",
                       left: "10px",
                       right: "10px",
-                      background: baselineStatus.valid ? "rgba(16, 185, 129, 0.9)" : "rgba(18, 18, 18, 0.88)",
-                      border: `1px solid ${baselineStatus.valid ? "#34d399" : "rgba(245, 158, 11, 0.7)"}`,
-                      color: baselineStatus.valid ? "#fff" : "#fde68a",
-                      fontSize: "0.75rem",
+                      background: baselineStatus.valid
+                        ? "rgba(5, 150, 105, 0.92)"
+                        : "rgba(15, 23, 42, 0.88)",
+                      border: `1px solid ${
+                        baselineStatus.valid ? "#34d399" : "rgba(251, 191, 36, 0.7)"
+                      }`,
+                      color: baselineStatus.valid ? "#ffffff" : "#fef3c7",
+                      fontSize: "0.76rem",
                       fontWeight: 600,
-                      padding: "6px 10px",
+                      padding: "7px 10px",
                       borderRadius: "var(--radius-sm)",
                       textAlign: "center",
                     }}
@@ -741,78 +865,137 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
 
                 {/* Capturing flash overlay */}
                 {captureState === "capturing" && (
-                  <div style={{
-                    position: "absolute", inset: 0,
-                    background: "rgba(255,255,255,0.25)",
-                    animation: "none",
-                  }} />
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      background: "rgba(255,255,255,0.22)",
+                    }}
+                  />
                 )}
 
                 {!cameraGranted && (
-                  <div style={{
-                    position: "absolute", inset: 0, display: "flex",
-                    flexDirection: "column", alignItems: "center", justifyContent: "center",
-                    background: "rgba(18,18,18,0.95)", padding: "20px", textAlign: "center",
-                  }}>
-                    <Camera size={36} color="var(--text-muted)" style={{ marginBottom: "10px" }} />
-                    <span style={{ fontSize: "0.85rem", color: "var(--text-secondary)" }}>
-                      Camera not started
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      background: "#f1f5f9",
+                      padding: "20px",
+                      textAlign: "center",
+                    }}
+                  >
+                    <Camera size={34} color="var(--text-muted)" style={{ marginBottom: "10px" }} />
+                    <span style={{ fontSize: "0.86rem", fontWeight: 600, color: "var(--text-secondary)" }}>
+                      Camera preview inactive
+                    </span>
+                    <span style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "4px" }}>
+                      Click &ldquo;Grant Camera & Mic&rdquo; to start verification
                     </span>
                   </div>
                 )}
 
                 {/* Captured badge */}
                 {captureState === "captured" && (
-                  <div style={{
-                    position: "absolute", bottom: "8px", left: "50%", transform: "translateX(-50%)",
-                    background: "rgba(16,185,129,0.9)", color: "#fff",
-                    fontSize: "0.72rem", fontWeight: 700, padding: "4px 12px",
-                    borderRadius: "99px", letterSpacing: "0.04em",
-                  }}>
+                  <div
+                    style={{
+                      position: "absolute",
+                      bottom: "10px",
+                      left: "50%",
+                      transform: "translateX(-50%)",
+                      background: "rgba(5, 150, 105, 0.94)",
+                      color: "#ffffff",
+                      fontSize: "0.72rem",
+                      fontWeight: 700,
+                      padding: "4px 12px",
+                      borderRadius: "99px",
+                      letterSpacing: "0.04em",
+                    }}
+                  >
                     ✓ PHOTO CAPTURED
                   </div>
                 )}
               </div>
 
-              {/* Checklist + buttons */}
-              <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.88rem", color: "#e5e5e5" }}>
-                  <CheckCircle2 size={17} color={cameraGranted ? "var(--success)" : "var(--text-muted)"} />
-                  <span>Webcam Stream</span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.88rem", color: "#e5e5e5" }}>
-                  <CheckCircle2 size={17} color={micGranted ? "var(--success)" : "var(--text-muted)"} />
-                  <span>Microphone</span>
-                </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "0.88rem", color: "#e5e5e5" }}>
-                  <CheckCircle2 size={17} color={captureState === "captured" ? "var(--success)" : "var(--text-muted)"} />
-                  <span>Reference Photo</span>
+              {/* Checklist + Controls */}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "12px",
+                  background: "var(--bg-primary)",
+                  border: "1px solid var(--border-subtle)",
+                  borderRadius: "var(--radius-md)",
+                  padding: "16px",
+                }}
+              >
+                <div style={{ fontSize: "0.75rem", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                  Readiness Checklist
                 </div>
 
-                {!cameraGranted ? (
-                  <button type="button" onClick={requestMediaPermissions}
-                    className="btn-secondary"
-                    style={{ marginTop: "6px", width: "100%", padding: "10px" }}>
-                    <Camera size={15} style={{ marginRight: "6px" }} />
-                    Grant Camera & Mic
-                  </button>
-                ) : captureState === "captured" ? (
-                  <button type="button" onClick={retakePhoto}
-                    className="btn-secondary"
-                    style={{ width: "100%", padding: "8px", fontSize: "0.82rem" }}>
-                    <RefreshCw size={14} style={{ marginRight: "5px" }} />
-                    Retake Photo
-                  </button>
-                ) : (
-                  <button type="button" onClick={capturePhoto} disabled={captureState === "capturing"}
-                    className="btn-secondary"
-                    style={{ width: "100%", padding: "8px", fontSize: "0.82rem" }}>
-                    {captureState === "capturing" ? "Verifying Photo…" : "Capture Photo"}
-                  </button>
-                )}
+                {[
+                  { ok: cameraGranted, label: "Webcam Stream" },
+                  { ok: micGranted, label: "Microphone" },
+                  { ok: captureState === "captured", label: "Reference Photo" },
+                ].map((item) => (
+                  <div
+                    key={item.label}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "10px",
+                      fontSize: "0.88rem",
+                      fontWeight: 500,
+                      color: item.ok ? "var(--text-primary)" : "var(--text-secondary)",
+                    }}
+                  >
+                    <CheckCircle2
+                      size={17}
+                      color={item.ok ? "var(--success)" : "var(--border-strong)"}
+                    />
+                    <span>{item.label}</span>
+                  </div>
+                ))}
 
-                <p style={{ fontSize: "0.76rem", color: "var(--text-muted)", lineHeight: 1.5 }}>
-                  Make sure your full face is visible, well-lit, and centred in the oval guide.
+                <div style={{ marginTop: "4px" }}>
+                  {!cameraGranted ? (
+                    <button
+                      type="button"
+                      onClick={requestMediaPermissions}
+                      className="btn-primary"
+                      style={{ width: "100%", padding: "10px 14px" }}
+                    >
+                      <Camera size={15} />
+                      Grant Camera & Mic
+                    </button>
+                  ) : captureState === "captured" ? (
+                    <button
+                      type="button"
+                      onClick={retakePhoto}
+                      className="btn-secondary"
+                      style={{ width: "100%", padding: "9px 14px", fontSize: "0.84rem" }}
+                    >
+                      <RefreshCw size={14} />
+                      Retake Photo
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={capturePhoto}
+                      disabled={captureState === "capturing"}
+                      className="btn-secondary"
+                      style={{ width: "100%", padding: "9px 14px", fontSize: "0.84rem" }}
+                    >
+                      {captureState === "capturing" ? "Verifying Photo…" : "Capture Photo"}
+                    </button>
+                  )}
+                </div>
+
+                <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", lineHeight: 1.5 }}>
+                  Make sure your full face is visible, evenly lit, and centered in the oval guide.
                 </p>
               </div>
             </div>
@@ -823,183 +1006,224 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
             onClick={proceedToConfirm}
             disabled={captureState !== "captured"}
             className="btn-primary"
-            style={{ padding: "14px", fontSize: "1rem", opacity: captureState !== "captured" ? 0.45 : 1 }}>
-            Review Identity Photo <ArrowRight size={18} />
+            style={{ padding: "13px", fontSize: "0.95rem" }}
+          >
+            Review Identity Photo <ArrowRight size={17} />
           </button>
         </div>
       )}
 
       {/* ── STEP 4: "Is this you?" confirmation ─────────────────────────── */}
       {step === STEP_CONFIRM && baselinePhoto && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
-          <div className="glass-panel" style={{ padding: "28px", background: "#1a1a1a" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "18px" }}>
-              <UserCheck size={22} color="#c026d3" />
-              <h3 style={{ fontSize: "1.1rem", fontWeight: 700, color: "#fff" }}>
-                Is this you?
-              </h3>
-            </div>
-            <p style={{ fontSize: "0.875rem", color: "var(--text-secondary)", marginBottom: "22px" }}>
-              This photo will be used as your identity baseline throughout the exam.
-              The AI proctoring system will compare live frames against this reference.
-              If this does not clearly show your face, please retake it.
-            </p>
+        <div className="surface-card" style={{ padding: "28px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "10px" }}>
+            <UserCheck size={22} color="var(--brand-primary)" />
+            <h2 style={{ fontSize: "1.15rem", fontWeight: 700, color: "var(--text-primary)" }}>
+              Is this you?
+            </h2>
+          </div>
+          <p style={{ fontSize: "0.88rem", color: "var(--text-secondary)", marginBottom: "22px", lineHeight: 1.55 }}>
+            This photo will serve as your identity baseline throughout the exam. Live frames will be
+            verified against this reference. If it is blurry or obstructed, please retake it.
+          </p>
 
-            {/* Photo preview */}
-            <div style={{
-              display: "flex", justifyContent: "center", marginBottom: "24px",
-            }}>
-              <div style={{
+          {/* Photo preview */}
+          <div style={{ display: "flex", justifyContent: "center", marginBottom: "22px" }}>
+            <div
+              style={{
                 position: "relative",
-                width: "220px", height: "165px",
-                borderRadius: "var(--radius-md)", overflow: "hidden",
-                border: "2px solid rgba(124,58,237,0.5)",
-                boxShadow: "0 0 30px rgba(124,58,237,0.25)",
-              }}>
-                <img
-                  src={baselinePhoto}
-                  alt="Reference photo"
-                  style={{ width: "100%", height: "100%", objectFit: "cover", transform: "scaleX(-1)" }}
-                />
-                <div style={{
-                  position: "absolute", bottom: "6px", left: "50%", transform: "translateX(-50%)",
-                  background: "rgba(0,0,0,0.7)", color: "#e879f9",
-                  fontSize: "0.68rem", fontWeight: 700, padding: "3px 10px",
-                  borderRadius: "99px", letterSpacing: "0.06em", whiteSpace: "nowrap",
-                }}>
-                  REFERENCE PHOTO
-                </div>
+                width: "240px",
+                height: "180px",
+                borderRadius: "var(--radius-lg)",
+                overflow: "hidden",
+                border: "2px solid var(--brand-border)",
+                boxShadow: "var(--shadow-md)",
+                background: "#0f172a",
+              }}
+            >
+              <img
+                src={baselinePhoto}
+                alt="Captured candidate reference"
+                style={{ width: "100%", height: "100%", objectFit: "cover", transform: "scaleX(-1)" }}
+              />
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: "8px",
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  background: "rgba(15, 23, 42, 0.82)",
+                  color: "#ffffff",
+                  fontSize: "0.68rem",
+                  fontWeight: 700,
+                  padding: "3px 10px",
+                  borderRadius: "99px",
+                  letterSpacing: "0.05em",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                REFERENCE PHOTO
               </div>
             </div>
+          </div>
 
-            {/* Tips */}
-            <div style={{
-              background: "rgba(124,58,237,0.08)", border: "1px solid rgba(124,58,237,0.2)",
-              borderRadius: "var(--radius-sm)", padding: "12px 16px",
-              fontSize: "0.8rem", color: "var(--text-secondary)", marginBottom: "22px",
-              lineHeight: 1.6,
-            }}>
-              ✓ &nbsp;Face clearly visible &nbsp;|&nbsp; ✓ &nbsp;Well lit &nbsp;|&nbsp; ✓ &nbsp;No obstructions (hat/sunglasses)
-            </div>
+          <div
+            style={{
+              background: "var(--brand-tint)",
+              border: "1px solid var(--brand-border)",
+              borderRadius: "var(--radius-md)",
+              padding: "10px 14px",
+              fontSize: "0.82rem",
+              color: "var(--brand-primary)",
+              fontWeight: 500,
+              marginBottom: "20px",
+              textAlign: "center",
+            }}
+          >
+            ✓ Face clearly visible &nbsp;•&nbsp; ✓ Well lit &nbsp;•&nbsp; ✓ No hat or sunglasses
+          </div>
 
-            <div style={{ display: "flex", gap: "12px" }}>
-              <button type="button" onClick={handleRetakeFromConfirm}
-                className="btn-secondary"
-                style={{ flex: 1, padding: "12px", fontSize: "0.95rem" }}>
-                <RefreshCw size={16} style={{ marginRight: "6px" }} />
-                Retake Photo
-              </button>
-              <button type="button" onClick={handleConfirmIdentity}
-                className="btn-primary"
-                style={{ flex: 1.5, padding: "12px", fontSize: "0.95rem" }}>
-                <UserCheck size={16} style={{ marginRight: "6px" }} />
-                Yes, This Is Me — Confirm
-              </button>
-            </div>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "12px" }}>
+            <button
+              type="button"
+              onClick={handleRetakeFromConfirm}
+              className="btn-secondary"
+              style={{ flex: "1 1 160px", padding: "11px 16px" }}
+            >
+              <RefreshCw size={15} />
+              Retake Photo
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmIdentity}
+              className="btn-primary"
+              style={{ flex: "1.5 1 220px", padding: "11px 16px" }}
+            >
+              <UserCheck size={16} />
+              Yes, This Is Me — Confirm
+            </button>
           </div>
         </div>
       )}
 
       {/* ── STEP 5: Ready to start ───────────────────────────────────────── */}
       {step === STEP_READY && (
-        <form onSubmit={handleStartExam} style={{ display: "flex", flexDirection: "column", gap: "20px" }}>
+        <form onSubmit={handleStartExam} style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
           <video ref={calibrationVideoRef} muted playsInline style={{ display: "none" }} />
-          <div className="glass-panel" style={{ padding: "28px", background: "#1a1a1a" }}>
-            <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "16px" }}>
-              <div style={{
-                width: "40px", height: "40px", borderRadius: "50%",
-                background: "rgba(52,211,153,0.15)", display: "flex",
-                alignItems: "center", justifyContent: "center",
-              }}>
-                <CheckCircle2 size={22} color="#34d399" />
+
+          <div className="surface-card" style={{ padding: "26px" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "18px" }}>
+              <div
+                style={{
+                  width: "40px",
+                  height: "40px",
+                  borderRadius: "50%",
+                  background: "var(--success-bg)",
+                  border: "1px solid var(--success-border)",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                <CheckCircle2 size={21} color="var(--success)" />
               </div>
               <div>
-                <h3 style={{ fontSize: "1.05rem", fontWeight: 700, color: "#fff" }}>
-                  All checks passed — you're ready
-                </h3>
-                <p style={{ fontSize: "0.82rem", color: "var(--text-secondary)" }}>
-                  Your identity has been captured and verified. The exam will begin in fullscreen mode.
+                <h2 style={{ fontSize: "1.08rem", fontWeight: 700, color: "var(--text-primary)" }}>
+                  All checks passed — you&apos;re ready
+                </h2>
+                <p style={{ fontSize: "0.84rem", color: "var(--text-secondary)" }}>
+                  Your identity is verified. The exam will launch in fullscreen mode.
                 </p>
               </div>
             </div>
 
             {/* Screen-viewing gaze calibration status */}
-            <div style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "12px",
-              padding: "10px 14px",
-              marginBottom: "12px",
-              borderRadius: "var(--radius-sm)",
-              background: calibrationStatus.state === "ready"
-                ? "rgba(52,211,153,0.08)"
-                : "rgba(124,58,237,0.08)",
-              border: `1px solid ${
-                calibrationStatus.state === "ready"
-                  ? "rgba(52,211,153,0.28)"
-                  : "rgba(124,58,237,0.25)"
-              }`,
-              fontSize: "0.8rem",
-              color: "#e5e5e5",
-            }}>
-              <span>{calibrationStatus.message}</span>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "12px",
+                padding: "12px 14px",
+                marginBottom: "16px",
+                borderRadius: "var(--radius-md)",
+                background:
+                  calibrationStatus.state === "ready" ? "var(--success-bg)" : "var(--brand-tint)",
+                border: `1px solid ${
+                  calibrationStatus.state === "ready"
+                    ? "var(--success-border)"
+                    : "var(--brand-border)"
+                }`,
+                fontSize: "0.83rem",
+                color:
+                  calibrationStatus.state === "ready"
+                    ? "var(--success-text)"
+                    : "var(--brand-primary)",
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "8px", fontWeight: 500 }}>
+                <Eye size={15} />
+                {calibrationStatus.message}
+              </span>
               <button
                 type="button"
                 onClick={runScreenGazeCalibration}
                 disabled={calibrationStatus.state === "calibrating"}
                 className="btn-secondary"
-                style={{ padding: "5px 10px", fontSize: "0.74rem", whiteSpace: "nowrap" }}
+                style={{ padding: "5px 11px", fontSize: "0.76rem", whiteSpace: "nowrap" }}
               >
-                <RefreshCw size={12} style={{ marginRight: "4px" }} />
+                <RefreshCw size={12} />
                 {calibrationStatus.state === "calibrating" ? "Calibrating…" : "Recalibrate Gaze"}
               </button>
             </div>
 
             {/* Summary */}
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", marginTop: "10px" }}>
+            <div className="grid-2" style={{ gap: "10px" }}>
               {[
-                { icon: <User size={15} />, label: "Candidate",      value: candidateName },
-                { icon: <CheckCircle2 size={15} color="#34d399" />, label: "Camera & Mic", value: "Active" },
-                { icon: <UserCheck size={15} color="#e879f9" />,     label: "Identity",    value: "Confirmed ✓" },
-                { icon: <Clock size={15} />,                         label: "Duration",    value: `${testInfo?.durationMinutes} min` },
+                { icon: <User size={15} color="var(--text-muted)" />, label: "Candidate", value: candidateName },
+                { icon: <CheckCircle2 size={15} color="var(--success)" />, label: "Camera & Mic", value: "Active" },
+                { icon: <UserCheck size={15} color="var(--brand-primary)" />, label: "Identity", value: "Confirmed ✓" },
+                { icon: <Clock size={15} color="var(--text-muted)" />, label: "Duration", value: `${testInfo?.durationMinutes} min` },
               ].map(({ icon, label, value }) => (
-                <div key={label} style={{
-                  background: "rgba(255,255,255,0.04)", borderRadius: "var(--radius-sm)",
-                  padding: "10px 14px", display: "flex", alignItems: "center", gap: "10px",
-                }}>
-                  <span style={{ color: "var(--text-muted)" }}>{icon}</span>
+                <div
+                  key={label}
+                  className="surface-card-muted"
+                  style={{
+                    padding: "10px 14px",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "10px",
+                  }}
+                >
+                  <span>{icon}</span>
                   <div>
-                    <div style={{ fontSize: "0.7rem", color: "var(--text-muted)", fontWeight: 600 }}>{label}</div>
-                    <div style={{ fontSize: "0.85rem", color: "#e5e5e5", fontWeight: 600 }}>{value}</div>
+                    <div style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: 600 }}>
+                      {label}
+                    </div>
+                    <div style={{ fontSize: "0.87rem", color: "var(--text-primary)", fontWeight: 600 }}>
+                      {value}
+                    </div>
                   </div>
                 </div>
               ))}
             </div>
           </div>
 
-          {error && (
-            <div style={{
-              background: "rgba(239,68,68,0.12)", border: "1px solid rgba(239,68,68,0.3)",
-              borderRadius: "var(--radius-md)", padding: "12px 16px", color: "#fca5a5",
-              fontSize: "0.88rem", display: "flex", alignItems: "center", gap: "8px",
-            }}>
-              <AlertCircle size={18} />
-              <span>{error}</span>
-            </div>
-          )}
-
-          <button type="submit" disabled={loading} className="btn-primary"
-            style={{
-              padding: "16px", fontSize: "1.05rem",
-              boxShadow: "0 0 30px rgba(124,58,237,0.45)",
-            }}>
+          <button
+            type="submit"
+            disabled={loading}
+            className="btn-primary"
+            style={{ padding: "14px", fontSize: "1rem" }}
+          >
             {loading ? "Initializing Proctored Session…" : "Begin Proctored Examination"}
-            {!loading && <ArrowRight size={20} />}
+            {!loading && <ArrowRight size={18} />}
           </button>
 
-          <p style={{ fontSize: "0.75rem", color: "var(--text-muted)", textAlign: "center" }}>
-            By clicking above you confirm that you are the registered candidate and agree to AI-based proctoring monitoring for the duration of this assessment.
+          <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", textAlign: "center", lineHeight: 1.5 }}>
+            By starting, you confirm that you are the registered candidate and consent to AI-based
+            proctoring monitoring for the duration of this assessment.
           </p>
         </form>
       )}

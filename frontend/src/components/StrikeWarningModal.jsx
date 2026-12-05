@@ -22,7 +22,9 @@ export const StrikeWarningModal = ({ warning, onAcknowledge }) => {
         osc.start();
         osc.stop(audioCtx.currentTime + 0.35);
       }
-    } catch { /* ignore audio context restrictions */ }
+    } catch {
+      /* ignore audio context restrictions */
+    }
   }, []);
 
   useEffect(() => {
@@ -35,95 +37,121 @@ export const StrikeWarningModal = ({ warning, onAcknowledge }) => {
   if (!warning) return null;
 
   return (
-    <div style={{
-      position: "fixed",
-      inset: 0,
-      zIndex: 999,
-      background: "rgba(0, 0, 0, 0.85)",
-      backdropFilter: "blur(12px)",
-      WebkitBackdropFilter: "blur(12px)",
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      padding: "20px",
-    }}>
-      <div style={{
-        maxWidth: "520px",
-        width: "100%",
-        background: "linear-gradient(180deg, #1f140e 0%, #150f0c 100%)",
-        border: "2px solid var(--warning)",
-        borderRadius: "var(--radius-xl)",
-        padding: "32px",
-        boxShadow: "0 0 50px rgba(245, 158, 11, 0.4)",
-        textAlign: "center",
-        animation: "pulseGlow 2s infinite ease-in-out",
-      }}>
-        {/* Warning Icon Badge */}
-        <div style={{
-          width: "64px",
-          height: "64px",
-          borderRadius: "50%",
-          background: "rgba(245, 158, 11, 0.2)",
-          border: "2px solid var(--warning)",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          margin: "0 auto 20px",
-          boxShadow: "0 0 25px rgba(245, 158, 11, 0.5)",
-        }}>
-          <ShieldAlert size={36} color="var(--warning)" />
+    <div
+      className="modal-backdrop"
+      style={{ zIndex: 999 }}
+      role="alertdialog"
+      aria-modal="true"
+      aria-labelledby="strike-warning-title"
+    >
+      <div
+        className="modal-panel"
+        style={{
+          maxWidth: "500px",
+          padding: "32px",
+          borderTop: "4px solid var(--warning)",
+          textAlign: "center",
+        }}
+      >
+        {/* Warning Icon */}
+        <div
+          style={{
+            width: "56px",
+            height: "56px",
+            borderRadius: "50%",
+            background: "var(--warning-bg)",
+            border: "1px solid var(--warning-border)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            margin: "0 auto 16px",
+          }}
+        >
+          <ShieldAlert size={28} color="var(--warning)" />
         </div>
 
-        <span className="badge badge-warning" style={{ fontSize: "0.85rem", padding: "6px 14px" }}>
+        <span className="badge badge-warning" style={{ fontSize: "0.78rem", padding: "5px 12px" }}>
           PROCTORING WARNING — STRIKE {warning.strike} OF 3
         </span>
 
-        <h2 style={{ fontSize: "1.6rem", fontWeight: 800, marginTop: "16px", color: "#fef3c7" }}>
+        <h2
+          id="strike-warning-title"
+          style={{
+            fontSize: "1.45rem",
+            fontWeight: 800,
+            marginTop: "14px",
+            color: "var(--text-primary)",
+          }}
+        >
           Suspicious Activity Flagged
         </h2>
 
-        <div style={{
-          background: "rgba(0, 0, 0, 0.4)",
-          border: "1px solid rgba(245, 158, 11, 0.3)",
-          borderRadius: "var(--radius-md)",
-          padding: "16px",
-          margin: "20px 0",
-          textAlign: "left",
-        }}>
-          <div style={{ fontSize: "0.85rem", color: "#fde68a", fontWeight: 600, marginBottom: "4px" }}>
+        <div
+          style={{
+            background: "var(--warning-bg)",
+            border: "1px solid var(--warning-border)",
+            borderRadius: "var(--radius-md)",
+            padding: "14px 16px",
+            margin: "18px 0",
+            textAlign: "left",
+          }}
+        >
+          <div
+            style={{
+              fontSize: "0.75rem",
+              color: "var(--warning-text)",
+              fontWeight: 700,
+              marginBottom: "4px",
+              letterSpacing: "0.03em",
+            }}
+          >
             VIOLATION DETAILS:
           </div>
-          <p style={{ color: "#fff", fontSize: "0.95rem" }}>
+          <p style={{ color: "var(--text-primary)", fontSize: "0.93rem", lineHeight: 1.5 }}>
             {warning.message || "An irregularity in webcam view or gaze was detected."}
           </p>
-          <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "8px" }}>
-            Violation Code: <code style={{ color: "#c084fc", fontFamily: "var(--font-mono)" }}>{warning.anomalyType}</code>
+          <div style={{ fontSize: "0.78rem", color: "var(--text-secondary)", marginTop: "8px" }}>
+            Violation Code:{" "}
+            <code
+              style={{
+                color: "var(--brand-primary)",
+                fontFamily: "var(--font-mono)",
+                background: "#ffffff",
+                padding: "2px 6px",
+                borderRadius: "4px",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              {warning.anomalyType}
+            </code>
           </div>
         </div>
 
-        <p style={{ fontSize: "0.875rem", color: "#d1d5db", marginBottom: "24px", lineHeight: "1.5" }}>
+        <p style={{ fontSize: "0.875rem", color: "var(--text-secondary)", marginBottom: "22px", lineHeight: 1.55 }}>
           Please keep your eyes focused on the screen and ensure only you are present in the frame.
-          <strong style={{ display: "block", color: "var(--danger)", marginTop: "6px" }}>
+          <strong style={{ display: "block", color: "var(--danger-text)", marginTop: "6px" }}>
             Receiving 3 strikes will permanently lock and terminate your test attempt.
           </strong>
         </p>
 
         <button
+          type="button"
           onClick={onAcknowledge}
           disabled={countdown > 0}
-          className="btn-primary"
+          className={countdown > 0 ? "btn-secondary" : "btn-primary"}
           style={{
             width: "100%",
-            padding: "14px",
-            fontSize: "1rem",
-            background: countdown > 0 ? "rgba(255, 255, 255, 0.1)" : "linear-gradient(135deg, var(--warning), #d97706)",
-            color: countdown > 0 ? "var(--text-muted)" : "#000",
+            padding: "12px 16px",
+            fontSize: "0.95rem",
             fontWeight: 700,
-            cursor: countdown > 0 ? "not-allowed" : "pointer",
-            boxShadow: countdown > 0 ? "none" : "0 0 25px rgba(245, 158, 11, 0.5)",
+            background: countdown > 0 ? "var(--bg-secondary)" : "var(--warning)",
+            borderColor: countdown > 0 ? "var(--border-subtle)" : "var(--warning)",
+            color: countdown > 0 ? "var(--text-muted)" : "#ffffff",
           }}
         >
-          {countdown > 0 ? `Please read warning (${countdown}s)...` : "I Understand & Resume Assessment"}
+          {countdown > 0
+            ? `Please read warning (${countdown}s)...`
+            : "I Understand & Resume Assessment"}
         </button>
       </div>
     </div>

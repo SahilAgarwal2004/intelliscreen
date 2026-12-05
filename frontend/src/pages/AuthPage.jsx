@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { Shield, Lock, Mail, User, AlertCircle, ArrowRight } from "lucide-react";
+import { Lock, Mail, User, AlertCircle, ArrowRight, Eye, EyeOff } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { BrandMark } from "../components/BrandLogo";
 
 export const AuthPage = ({ onSuccess }) => {
   const [isRegister, setIsRegister] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const role = "educator";
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -34,72 +36,59 @@ export const AuthPage = ({ onSuccess }) => {
   };
 
   return (
-    <div style={{
-      maxWidth: "480px",
-      margin: "60px auto 100px",
-      padding: "0 20px",
-      position: "relative",
-    }}>
-      {/* Soft Ambient Purple Glow Behind Auth Card */}
-      <div style={{
-        position: "absolute",
-        top: "20%",
-        left: "50%",
-        transform: "translateX(-50%)",
-        width: "360px",
-        height: "220px",
-        background: "radial-gradient(circle, rgba(124, 58, 237, 0.2) 0%, rgba(192, 38, 211, 0.08) 50%, transparent 70%)",
-        filter: "blur(50px)",
-        pointerEvents: "none",
-        zIndex: 0,
-      }} />
-
-      <div className="glass-panel" style={{ padding: "40px 36px", position: "relative", zIndex: 1, background: "#1a1a1a" }}>
-        {/* Header Icon */}
-        <div style={{ textAlign: "center", marginBottom: "28px" }}>
-          <div style={{
-            width: "52px",
-            height: "52px",
-            borderRadius: "14px",
-            background: "linear-gradient(135deg, #7c3aed 0%, #c026d3 100%)",
-            display: "inline-flex",
-            alignItems: "center",
-            justifyContent: "center",
-            boxShadow: "0 0 24px rgba(124, 58, 237, 0.45)",
-            marginBottom: "16px",
-          }}>
-            <Shield size={28} color="#fff" />
+    <div
+      style={{
+        maxWidth: "440px",
+        margin: "56px auto 80px",
+        padding: "0 20px",
+      }}
+    >
+      <div className="surface-card" style={{ padding: "36px 32px", boxShadow: "var(--shadow-md)" }}>
+        {/* Header */}
+        <div style={{ textAlign: "center", marginBottom: "24px" }}>
+          <div style={{ display: "inline-flex", marginBottom: "14px" }}>
+            <BrandMark size={46} />
           </div>
 
-          <h2 style={{ fontSize: "1.75rem", fontWeight: 800, color: "#fff" }}>
-            {isRegister ? "Create Account" : "Welcome Back"}
-          </h2>
-          <p style={{ color: "var(--text-secondary)", fontSize: "0.925rem", marginTop: "6px" }}>
-            {isRegister ? "Register as an Educator or Administrator" : "Sign in to access your proctoring dashboard"}
+          <h1 style={{ fontSize: "1.5rem", fontWeight: 800, color: "var(--text-primary)", letterSpacing: "-0.02em" }}>
+            {isRegister ? "Create Educator Account" : "Sign in to IntelliScreen"}
+          </h1>
+          <p style={{ color: "var(--text-secondary)", fontSize: "0.875rem", marginTop: "6px" }}>
+            {isRegister
+              ? "Register to create assessments and inspect proctoring audits"
+              : "Access your assessments, invite links, and candidate reports"}
           </p>
         </div>
 
-        {/* Tab Toggle */}
-        <div style={{
-          display: "flex",
-          background: "#141414",
-          padding: "4px",
-          borderRadius: "var(--radius-md)",
-          border: "1px solid var(--border-subtle)",
-          marginBottom: "24px",
-        }}>
+        {/* Mode Toggle */}
+        <div
+          role="group"
+          aria-label="Authentication mode"
+          style={{
+            display: "grid",
+            gridTemplateColumns: "1fr 1fr",
+            background: "var(--bg-secondary)",
+            padding: "4px",
+            borderRadius: "var(--radius-md)",
+            border: "1px solid var(--border-subtle)",
+            marginBottom: "22px",
+          }}
+        >
           <button
             type="button"
-            onClick={() => { setIsRegister(false); setError(""); }}
+            aria-pressed={!isRegister}
+            onClick={() => {
+              setIsRegister(false);
+              setError("");
+            }}
             style={{
-              flex: 1,
-              padding: "9px",
+              padding: "8px 12px",
               borderRadius: "var(--radius-sm)",
               fontWeight: 600,
               fontSize: "0.875rem",
-              background: !isRegister ? "linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)" : "transparent",
-              color: !isRegister ? "#fff" : "var(--text-muted)",
-              boxShadow: !isRegister ? "0 2px 10px rgba(124, 58, 237, 0.35)" : "none",
+              background: !isRegister ? "#ffffff" : "transparent",
+              color: !isRegister ? "var(--text-primary)" : "var(--text-muted)",
+              boxShadow: !isRegister ? "var(--shadow-xs)" : "none",
               transition: "all var(--transition-fast)",
             }}
           >
@@ -107,16 +96,19 @@ export const AuthPage = ({ onSuccess }) => {
           </button>
           <button
             type="button"
-            onClick={() => { setIsRegister(true); setError(""); }}
+            aria-pressed={isRegister}
+            onClick={() => {
+              setIsRegister(true);
+              setError("");
+            }}
             style={{
-              flex: 1,
-              padding: "9px",
+              padding: "8px 12px",
               borderRadius: "var(--radius-sm)",
               fontWeight: 600,
               fontSize: "0.875rem",
-              background: isRegister ? "linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)" : "transparent",
-              color: isRegister ? "#fff" : "var(--text-muted)",
-              boxShadow: isRegister ? "0 2px 10px rgba(124, 58, 237, 0.35)" : "none",
+              background: isRegister ? "#ffffff" : "transparent",
+              color: isRegister ? "var(--text-primary)" : "var(--text-muted)",
+              boxShadow: isRegister ? "var(--shadow-xs)" : "none",
               transition: "all var(--transition-fast)",
             }}
           >
@@ -126,90 +118,117 @@ export const AuthPage = ({ onSuccess }) => {
 
         {/* Error Alert */}
         {error && (
-          <div style={{
-            background: "rgba(239, 68, 68, 0.12)",
-            border: "1px solid rgba(239, 68, 68, 0.3)",
-            borderRadius: "var(--radius-md)",
-            padding: "12px 16px",
-            color: "#fca5a5",
-            fontSize: "0.875rem",
-            display: "flex",
-            alignItems: "center",
-            gap: "10px",
-            marginBottom: "20px",
-          }}>
-            <AlertCircle size={18} />
+          <div role="alert" className="alert alert-danger" style={{ marginBottom: "18px" }}>
+            <AlertCircle size={18} style={{ flexShrink: 0, marginTop: "1px" }} />
             <span>{error}</span>
           </div>
         )}
 
-        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+        <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
           {isRegister && (
             <div>
-              <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: "8px", color: "var(--text-secondary)" }}>
+              <label htmlFor="auth-name" className="form-label">
                 Full Name
               </label>
               <div style={{ position: "relative" }}>
                 <input
+                  id="auth-name"
                   type="text"
                   required
+                  autoComplete="name"
                   placeholder="e.g. Dr. Alan Turing"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="form-input"
-                  style={{ paddingLeft: "42px" }}
+                  style={{ paddingLeft: "40px" }}
                 />
-                <User size={18} color="var(--text-muted)" style={{ position: "absolute", left: "14px", top: "14px" }} />
+                <User
+                  size={16}
+                  color="var(--text-muted)"
+                  style={{ position: "absolute", left: "13px", top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}
+                />
               </div>
             </div>
           )}
 
           <div>
-            <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: "8px", color: "var(--text-secondary)" }}>
+            <label htmlFor="auth-email" className="form-label">
               Email Address
             </label>
             <div style={{ position: "relative" }}>
               <input
+                id="auth-email"
                 type="email"
                 required
+                autoComplete="email"
                 placeholder="name@institution.edu"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 className="form-input"
-                style={{ paddingLeft: "42px" }}
+                style={{ paddingLeft: "40px" }}
               />
-              <Mail size={18} color="var(--text-muted)" style={{ position: "absolute", left: "14px", top: "14px" }} />
+              <Mail
+                size={16}
+                color="var(--text-muted)"
+                style={{ position: "absolute", left: "13px", top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}
+              />
             </div>
           </div>
 
           <div>
-            <label style={{ display: "block", fontSize: "0.85rem", fontWeight: 600, marginBottom: "8px", color: "var(--text-secondary)" }}>
+            <label htmlFor="auth-password" className="form-label">
               Password
             </label>
             <div style={{ position: "relative" }}>
               <input
-                type="password"
+                id="auth-password"
+                type={showPassword ? "text" : "password"}
                 required
+                autoComplete={isRegister ? "new-password" : "current-password"}
                 placeholder="••••••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 className="form-input"
-                style={{ paddingLeft: "42px" }}
+                style={{ paddingLeft: "40px", paddingRight: "40px" }}
               />
-              <Lock size={18} color="var(--text-muted)" style={{ position: "absolute", left: "14px", top: "14px" }} />
+              <Lock
+                size={16}
+                color="var(--text-muted)"
+                style={{ position: "absolute", left: "13px", top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                style={{
+                  position: "absolute",
+                  right: "10px",
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  padding: "4px",
+                  color: "var(--text-muted)",
+                  display: "flex",
+                  alignItems: "center",
+                }}
+              >
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
             </div>
           </div>
 
           {isRegister && (
-            <div style={{
-              fontSize: "0.8rem",
-              color: "var(--text-muted)",
-              background: "#161616",
-              border: "1px solid var(--border-subtle)",
-              borderRadius: "var(--radius-md)",
-              padding: "10px 12px",
-            }}>
-              New accounts are provisioned with the <strong style={{ color: "#c084fc" }}>Educator</strong> role.
+            <div
+              style={{
+                fontSize: "0.8rem",
+                color: "var(--text-secondary)",
+                background: "var(--bg-primary)",
+                border: "1px solid var(--border-subtle)",
+                borderRadius: "var(--radius-md)",
+                padding: "10px 12px",
+              }}
+            >
+              New accounts are provisioned with the{" "}
+              <strong style={{ color: "var(--brand-primary)" }}>Educator</strong> role.
             </div>
           )}
 
@@ -217,10 +236,10 @@ export const AuthPage = ({ onSuccess }) => {
             type="submit"
             disabled={loading}
             className="btn-primary"
-            style={{ width: "100%", padding: "12px", marginTop: "10px", fontSize: "0.95rem" }}
+            style={{ width: "100%", padding: "11px 16px", marginTop: "6px", fontSize: "0.925rem" }}
           >
-            {loading ? "Processing..." : isRegister ? "Create Account" : "Sign In to Dashboard"}
-            <ArrowRight size={18} />
+            {loading ? "Signing in…" : isRegister ? "Create Account" : "Sign In to Dashboard"}
+            {!loading && <ArrowRight size={17} />}
           </button>
         </form>
       </div>

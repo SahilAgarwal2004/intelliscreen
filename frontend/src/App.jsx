@@ -1,6 +1,7 @@
 import { useState, useCallback } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { Navbar } from "./components/Navbar";
+import { BrandLogo } from "./components/BrandLogo";
 import { LandingPage } from "./pages/LandingPage";
 import { AuthPage } from "./pages/AuthPage";
 import { EducatorDashboard } from "./pages/EducatorDashboard";
@@ -60,13 +61,16 @@ function MainApp() {
       <div style={{
         height: "100vh",
         display: "flex",
+        flexDirection: "column",
+        gap: "12px",
         alignItems: "center",
         justifyContent: "center",
         background: "var(--bg-primary)",
-        color: "var(--text-muted)",
-        fontSize: "1.1rem",
+        color: "var(--text-secondary)",
+        fontSize: "0.95rem",
       }}>
-        Initializing IntelliScreen...
+        <BrandLogo size="lg" />
+        <span>Initializing IntelliScreen…</span>
       </div>
     );
   }

@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import io from "socket.io-client";
-import { Clock, Shield, ChevronLeft, ChevronRight, CheckCircle2, Send } from "lucide-react";
+import { Clock, ChevronLeft, ChevronRight, CheckCircle2, Send } from "lucide-react";
 import { candidateApi } from "../api/client";
+import { BrandMark } from "../components/BrandLogo";
 import { ProctorCamera } from "../components/ProctorCamera";
 import { StrikeWarningModal } from "../components/StrikeWarningModal";
 import { TerminationModal } from "../components/TerminationModal";
@@ -70,7 +71,12 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
       try {
         const res = await candidateApi.getAttemptStatus(attemptId);
         if (!active || !res?.success || !res.data) return;
-        const { status, remainingSeconds: serverRemaining, strikes: serverStrikes, answers: serverAnswers } = res.data;
+        const {
+          status,
+          remainingSeconds: serverRemaining,
+          strikes: serverStrikes,
+          answers: serverAnswers,
+        } = res.data;
         if (typeof serverStrikes === "number") {
           setStrikes(serverStrikes);
         }
@@ -86,7 +92,9 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
         }
         if (status === "terminated") {
           setIsTerminated(true);
-          setTerminationReason("Your assessment attempt was terminated due to proctoring policy violations.");
+          setTerminationReason(
+            "Your assessment attempt was terminated due to proctoring policy violations."
+          );
         } else if (status === "submitted" || status === "expired") {
           onExamTerminated();
         }
@@ -130,7 +138,9 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
       }
       if (data?.sessionStatus === "terminated") {
         setIsTerminated(true);
-        setTerminationReason("Your assessment attempt was terminated due to proctoring policy violations.");
+        setTerminationReason(
+          "Your assessment attempt was terminated due to proctoring policy violations."
+        );
       }
     });
     newSocket.on("warning_issued", handleWarningIssued);
@@ -217,7 +227,6 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
       [currentQuestion._id]: optionIndex,
     }));
 
-    // Auto-save answer to backend
     try {
       await candidateApi.saveAnswer(attemptId, currentQuestion._id, optionIndex);
     } catch (err) {
@@ -226,176 +235,205 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
   };
 
   const currentQ = questions[currentQuestionIndex] || {};
-
   const minutes = Math.floor(remainingSeconds / 60);
   const seconds = remainingSeconds % 60;
-  const isTimeCritical = remainingSeconds < 300; // Under 5 min
+  const isTimeCritical = remainingSeconds < 300;
+  const answeredCount = Object.keys(selectedAnswers).length;
 
   return (
     <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "var(--bg-primary)" }}>
-      {/* Top Header Bar */}
-      <header style={{
-        background: "#161616",
-        borderBottom: "1px solid var(--border-strong)",
-        padding: "12px 24px",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        position: "sticky",
-        top: 0,
-        zIndex: 40,
-      }}>
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <div style={{
-            width: "32px",
-            height: "32px",
-            borderRadius: "8px",
-            background: "linear-gradient(135deg, #7c3aed 0%, #c026d3 100%)",
+      {/* Clean Distraction-Free Header */}
+      <header
+        style={{
+          background: "#ffffff",
+          borderBottom: "1px solid var(--border-subtle)",
+          padding: "12px 24px",
+          position: "sticky",
+          top: 0,
+          zIndex: 40,
+        }}
+      >
+        <div
+          style={{
+            maxWidth: "1120px",
+            margin: "0 auto",
             display: "flex",
+            flexWrap: "wrap",
             alignItems: "center",
-            justifyContent: "center",
-            boxShadow: "0 0 12px rgba(124, 58, 237, 0.4)",
-          }}>
-            <Shield size={18} color="#fff" />
-          </div>
-          <div>
-            <h2 style={{ fontSize: "1.05rem", fontWeight: 700, color: "#fff" }}>{test?.title}</h2>
-            <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-              Question {currentQuestionIndex + 1} of {questions.length}
+            justifyContent: "space-between",
+            gap: "12px",
+          }}
+        >
+          {/* Left: Test Name & Progress */}
+          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+            <BrandMark size={32} />
+            <div>
+              <h1 style={{ fontSize: "1rem", fontWeight: 700, color: "var(--text-primary)", lineHeight: 1.25 }}>
+                {test?.title}
+              </h1>
+              <div style={{ fontSize: "0.78rem", color: "var(--text-muted)" }}>
+                Question {currentQuestionIndex + 1} of {questions.length}
+              </div>
             </div>
           </div>
-        </div>
 
-        {/* Center: Countdown Timer */}
-        <div style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "8px",
-          padding: "8px 18px",
-          background: isTimeCritical ? "rgba(239, 68, 68, 0.15)" : "#1c1c1c",
-          border: `1px solid ${isTimeCritical ? "var(--danger)" : "var(--border-strong)"}`,
-          borderRadius: "var(--radius-full)",
-          color: isTimeCritical ? "#f87171" : "#fff",
-          fontWeight: 700,
-          fontSize: "1.1rem",
-          fontFamily: "var(--font-mono)",
-        }}>
-          <Clock size={18} color={isTimeCritical ? "var(--danger)" : "#c084fc"} />
-          <span>{String(minutes).padStart(2, "0")}:{String(seconds).padStart(2, "0")}</span>
-        </div>
+          {/* Center: Countdown Timer */}
+          <div
+            aria-label="Time remaining"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "8px",
+              padding: "7px 16px",
+              background: isTimeCritical ? "var(--danger-bg)" : "var(--bg-primary)",
+              border: `1px solid ${isTimeCritical ? "var(--danger-border)" : "var(--border-strong)"}`,
+              borderRadius: "var(--radius-full)",
+              color: isTimeCritical ? "var(--danger-text)" : "var(--text-primary)",
+              fontWeight: 700,
+              fontSize: "1rem",
+              fontFamily: "var(--font-mono)",
+            }}
+          >
+            <Clock size={16} color={isTimeCritical ? "var(--danger)" : "var(--brand-primary)"} />
+            <span>
+              {String(minutes).padStart(2, "0")}:{String(seconds).padStart(2, "0")}
+            </span>
+          </div>
 
-        {/* Right: Dev Diagnostics (dev-only), Strikes badge & Submit Button */}
-        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          {import.meta.env.DEV && (
+          {/* Right: Dev Diagnostics, Strikes Badge & Submit */}
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+            {import.meta.env.DEV && (
+              <button
+                type="button"
+                onClick={() => setShowGazeDiag((prev) => !prev)}
+                className="btn-secondary"
+                style={{ fontSize: "0.75rem", padding: "6px 10px" }}
+                title="Toggle development-only gaze diagnostic overlay"
+              >
+                {showGazeDiag ? "Hide Gaze Diag" : "Gaze Diag"}
+              </button>
+            )}
+
+            <span
+              data-testid="header-strikes-badge"
+              className={`badge ${strikes > 0 ? "badge-danger" : "badge-indigo"}`}
+              style={{ fontSize: "0.76rem", padding: "6px 12px" }}
+            >
+              Strikes: {strikes} / {maxStrikes}
+            </span>
+
             <button
               type="button"
-              onClick={() => setShowGazeDiag((prev) => !prev)}
-              className="btn-secondary"
-              style={{ fontSize: "0.72rem", padding: "5px 10px" }}
-              title="Toggle development-only gaze diagnostic overlay"
+              onClick={() => {
+                if (window.confirm("Are you sure you want to finish and submit your exam?")) {
+                  handleFinalSubmit();
+                }
+              }}
+              disabled={isSubmitting}
+              className="btn-primary"
+              style={{ padding: "8px 16px", fontSize: "0.86rem" }}
             >
-              {showGazeDiag ? "Hide Gaze Diag" : "Gaze Diag"}
+              <Send size={14} />
+              {isSubmitting ? "Submitting…" : "Submit Exam"}
             </button>
-          )}
-          <span
-            data-testid="header-strikes-badge"
-            className={`badge ${strikes > 0 ? "badge-danger" : "badge-indigo"}`}
-            style={{ fontSize: "0.78rem", padding: "6px 12px" }}
-          >
-            Strikes: {strikes} / {maxStrikes}
-          </span>
-          <button
-            onClick={() => {
-              if (window.confirm("Are you sure you want to finish and submit your exam?")) {
-                handleFinalSubmit();
-              }
-            }}
-            disabled={isSubmitting}
-            className="btn-primary"
-            style={{ padding: "8px 18px", fontSize: "0.875rem" }}
-          >
-            <Send size={15} />
-            {isSubmitting ? "Submitting..." : "Submit Exam"}
-          </button>
+          </div>
         </div>
       </header>
 
-      {/* Main Examination Area */}
-      <div style={{
-        flex: 1,
-        maxWidth: "1100px",
-        width: "100%",
-        margin: "0 auto",
-        padding: "32px 24px 100px",
-        display: "grid",
-        gridTemplateColumns: "1fr 280px",
-        gap: "30px",
-      }}>
-        {/* Left: Active Question Card */}
+      {/* Main Examination Workspace */}
+      <div className="exam-layout">
+        {/* Left: Active Question Card & Navigation */}
         <div>
-          <div className="glass-panel" style={{ padding: "36px", marginBottom: "24px", background: "#1a1a1a" }}>
+          <div className="surface-card" style={{ padding: "30px", marginBottom: "18px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
               <span className="badge badge-indigo">Question {currentQuestionIndex + 1}</span>
-              <span style={{ fontSize: "0.85rem", color: "var(--text-muted)" }}>
-                Worth: <strong style={{ color: "#c084fc" }}>{currentQ.marks || 1} Marks</strong>
+              <span style={{ fontSize: "0.84rem", color: "var(--text-secondary)" }}>
+                Worth:{" "}
+                <strong style={{ color: "var(--brand-primary)" }}>
+                  {currentQ.marks || 1} {currentQ.marks === 1 ? "Mark" : "Marks"}
+                </strong>
               </span>
             </div>
 
-            <h3 style={{ fontSize: "1.35rem", fontWeight: 700, lineHeight: 1.5, marginBottom: "28px", color: "#ffffff" }}>
+            <h2
+              style={{
+                fontSize: "1.22rem",
+                fontWeight: 700,
+                lineHeight: 1.5,
+                marginBottom: "24px",
+                color: "var(--text-primary)",
+              }}
+            >
               {currentQ.questionText}
-            </h3>
+            </h2>
 
             {/* Options List */}
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <div role="group" aria-label="Answer options" style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
               {currentQ.options?.map((opt, optIdx) => {
                 const isSelected = selectedAnswers[currentQ._id] === optIdx;
                 return (
-                  <div
+                  <button
                     key={optIdx}
+                    type="button"
+                    aria-pressed={isSelected}
                     onClick={() => handleSelectOption(optIdx)}
                     style={{
-                      padding: "16px 20px",
-                      background: isSelected ? "rgba(124, 58, 237, 0.16)" : "#161616",
-                      border: `1.5px solid ${isSelected ? "var(--brand-primary)" : "var(--border-strong)"}`,
+                      width: "100%",
+                      textAlign: "left",
+                      padding: "14px 18px",
+                      background: isSelected ? "var(--brand-tint)" : "#ffffff",
+                      border: `1.5px solid ${
+                        isSelected ? "var(--brand-primary)" : "var(--border-subtle)"
+                      }`,
                       borderRadius: "var(--radius-lg)",
-                      cursor: "pointer",
                       display: "flex",
                       alignItems: "center",
                       gap: "14px",
                       transition: "all var(--transition-fast)",
-                      boxShadow: isSelected ? "0 0 18px rgba(124, 58, 237, 0.28)" : "none",
+                      boxShadow: isSelected ? "0 0 0 3px var(--brand-ring)" : "none",
                     }}
                   >
-                    <div style={{
-                      width: "32px",
-                      height: "32px",
-                      borderRadius: "50%",
-                      background: isSelected ? "linear-gradient(135deg, #7c3aed 0%, #c026d3 100%)" : "#222222",
-                      color: isSelected ? "#fff" : "var(--text-muted)",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontWeight: 700,
-                      fontSize: "0.9rem",
-                    }}>
+                    <span
+                      style={{
+                        width: "30px",
+                        height: "30px",
+                        borderRadius: "50%",
+                        flexShrink: 0,
+                        background: isSelected ? "var(--brand-primary)" : "var(--bg-secondary)",
+                        color: isSelected ? "#ffffff" : "var(--text-secondary)",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontWeight: 700,
+                        fontSize: "0.84rem",
+                      }}
+                    >
                       {String.fromCharCode(65 + optIdx)}
-                    </div>
-                    <span style={{ fontSize: "1rem", color: isSelected ? "#fff" : "var(--text-primary)" }}>
+                    </span>
+                    <span
+                      style={{
+                        fontSize: "0.97rem",
+                        fontWeight: isSelected ? 600 : 400,
+                        color: "var(--text-primary)",
+                        lineHeight: 1.45,
+                      }}
+                    >
                       {opt}
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           </div>
 
-          {/* Question Action Navigation Buttons */}
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+          {/* Question Navigation */}
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
             <button
+              type="button"
               onClick={() => setCurrentQuestionIndex((prev) => Math.max(0, prev - 1))}
               disabled={currentQuestionIndex === 0}
               className="btn-secondary"
-              style={{ padding: "10px 18px", opacity: currentQuestionIndex === 0 ? 0.4 : 1 }}
+              style={{ padding: "10px 18px" }}
             >
               <ChevronLeft size={16} />
               Previous
@@ -403,19 +441,23 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
 
             {currentQuestionIndex < questions.length - 1 ? (
               <button
-                onClick={() => setCurrentQuestionIndex((prev) => Math.min(questions.length - 1, prev + 1))}
+                type="button"
+                onClick={() =>
+                  setCurrentQuestionIndex((prev) => Math.min(questions.length - 1, prev + 1))
+                }
                 className="btn-primary"
-                style={{ padding: "10px 24px" }}
+                style={{ padding: "10px 22px" }}
               >
                 Save & Next
                 <ChevronRight size={16} />
               </button>
             ) : (
               <button
+                type="button"
                 onClick={handleFinalSubmit}
                 disabled={isSubmitting}
                 className="btn-primary"
-                style={{ padding: "10px 24px" }}
+                style={{ padding: "10px 22px" }}
               >
                 Finish & Submit
                 <CheckCircle2 size={16} />
@@ -424,45 +466,51 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
           </div>
         </div>
 
-        {/* Right: Question Palette / Progress */}
-        <div>
-          <div className="glass-panel" style={{ padding: "20px", background: "#1a1a1a" }}>
-            <h4 style={{ fontSize: "0.95rem", fontWeight: 700, marginBottom: "14px", color: "#fff" }}>
-              Question Palette
-            </h4>
+        {/* Right: Question Palette */}
+        <aside>
+          <div className="surface-card" style={{ padding: "20px" }}>
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "14px" }}>
+              <h3 style={{ fontSize: "0.95rem", fontWeight: 700, color: "var(--text-primary)" }}>
+                Question Palette
+              </h3>
+              <span style={{ fontSize: "0.76rem", color: "var(--text-muted)", fontWeight: 600 }}>
+                {answeredCount}/{questions.length}
+              </span>
+            </div>
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: "8px" }}>
               {questions.map((q, idx) => {
                 const isAnswered = selectedAnswers[q._id] !== undefined;
                 const isCurrent = idx === currentQuestionIndex;
 
-                let bg = "#181818";
+                let bg = "var(--bg-primary)";
                 let borderColor = "var(--border-subtle)";
-                let color = "var(--text-muted)";
+                let color = "var(--text-secondary)";
 
                 if (isCurrent) {
+                  bg = "var(--brand-primary)";
                   borderColor = "var(--brand-primary)";
-                  color = "#fff";
-                  bg = "rgba(124, 58, 237, 0.25)";
+                  color = "#ffffff";
                 } else if (isAnswered) {
-                  bg = "rgba(52, 211, 153, 0.14)";
-                  borderColor = "var(--success)";
-                  color = "#34d399";
+                  bg = "var(--success-bg)";
+                  borderColor = "var(--success-border)";
+                  color = "var(--success-text)";
                 }
 
                 return (
                   <button
                     key={idx}
+                    type="button"
                     onClick={() => setCurrentQuestionIndex(idx)}
+                    aria-label={`Question ${idx + 1}${isAnswered ? ", answered" : ""}${isCurrent ? ", current" : ""}`}
                     style={{
-                      padding: "10px 0",
+                      padding: "9px 0",
                       borderRadius: "var(--radius-sm)",
                       background: bg,
                       border: `1px solid ${borderColor}`,
-                      color: color,
+                      color,
                       fontWeight: 700,
-                      fontSize: "0.85rem",
-                      cursor: "pointer",
+                      fontSize: "0.84rem",
                       transition: "all var(--transition-fast)",
                     }}
                   >
@@ -472,21 +520,48 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
               })}
             </div>
 
-            <div style={{ marginTop: "20px", borderTop: "1px solid var(--border-subtle)", paddingTop: "14px", fontSize: "0.75rem", color: "var(--text-muted)", display: "flex", flexDirection: "column", gap: "6px" }}>
+            <div
+              style={{
+                marginTop: "18px",
+                borderTop: "1px solid var(--border-subtle)",
+                paddingTop: "14px",
+                fontSize: "0.78rem",
+                color: "var(--text-secondary)",
+                display: "flex",
+                flexDirection: "column",
+                gap: "7px",
+              }}
+            >
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ width: "10px", height: "10px", borderRadius: "2px", background: "rgba(52, 211, 153, 0.25)", border: "1px solid var(--success)" }} />
-                Answered ({Object.keys(selectedAnswers).length})
+                <span
+                  style={{
+                    width: "11px",
+                    height: "11px",
+                    borderRadius: "3px",
+                    background: "var(--success-bg)",
+                    border: "1px solid var(--success)",
+                  }}
+                />
+                Answered ({answeredCount})
               </div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <span style={{ width: "10px", height: "10px", borderRadius: "2px", background: "#181818", border: "1px solid var(--border-subtle)" }} />
-                Unanswered ({questions.length - Object.keys(selectedAnswers).length})
+                <span
+                  style={{
+                    width: "11px",
+                    height: "11px",
+                    borderRadius: "3px",
+                    background: "var(--bg-primary)",
+                    border: "1px solid var(--border-strong)",
+                  }}
+                />
+                Unanswered ({questions.length - answeredCount})
               </div>
             </div>
           </div>
-        </div>
+        </aside>
       </div>
 
-      {/* Real-time Floating Proctor Camera (stopped upon termination or submission) */}
+      {/* Real-time Floating Proctor Camera */}
       {!isTerminated && !isSubmitting && (
         <ProctorCamera
           socket={socket}
@@ -503,41 +578,67 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
         <div
           style={{
             position: "fixed",
-            bottom: "24px",
-            left: "24px",
+            bottom: "20px",
+            left: "20px",
             zIndex: 55,
             width: "340px",
-            background: "rgba(18, 18, 22, 0.94)",
-            border: "1px solid rgba(192, 132, 252, 0.45)",
-            borderRadius: "10px",
+            background: "#ffffff",
+            border: "1px solid var(--brand-border)",
+            borderRadius: "var(--radius-md)",
             padding: "10px 12px",
             fontFamily: "var(--font-mono)",
             fontSize: "0.7rem",
-            color: "#e4e4e7",
-            boxShadow: "0 10px 30px rgba(0,0,0,0.45)",
+            color: "var(--text-primary)",
+            boxShadow: "var(--shadow-lg)",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "6px", fontWeight: 700, color: "#c084fc" }}>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              marginBottom: "6px",
+              fontWeight: 700,
+              color: "var(--brand-primary)",
+            }}
+          >
             <span>DEV GAZE DIAGNOSTICS</span>
             <button
               type="button"
               onClick={() => setShowGazeDiag(false)}
-              style={{ background: "none", border: "none", color: "#a1a1aa", cursor: "pointer", fontSize: "0.7rem" }}
+              style={{ color: "var(--text-muted)", fontSize: "0.7rem" }}
             >
               [hide]
             </button>
           </div>
           {!gazeDiag ? (
-            <div style={{ color: "#a1a1aa" }}>Waiting for next proctoring frame...</div>
+            <div style={{ color: "var(--text-muted)" }}>Waiting for next proctoring frame...</div>
           ) : (
             <div style={{ display: "flex", flexDirection: "column", gap: "3px", lineHeight: 1.4 }}>
-              <div>Base Gaze: ({gazeDiag.baseline_gaze?.yaw}°, {gazeDiag.baseline_gaze?.pitch}°) | Pose: ({gazeDiag.baseline_head_pose?.yaw}°, {gazeDiag.baseline_head_pose?.pitch}°)</div>
-              <div>Live Gaze: ({gazeDiag.raw_gaze?.yaw}°, {gazeDiag.raw_gaze?.pitch}°) | Pose: ({gazeDiag.raw_head_pose?.yaw}°, {gazeDiag.raw_head_pose?.pitch}°)</div>
-              <div>Rel (smoothed): yaw {gazeDiag.smoothed_gaze?.yaw}° | pitch {gazeDiag.smoothed_gaze?.pitch}°</div>
-              <div>Tol: yaw ±{gazeDiag.thresholds?.yaw}° | up +{gazeDiag.thresholds?.pitch_up}° / dn -{gazeDiag.thresholds?.pitch_down}°</div>
-              <div>Quality: conf {gazeDiag.landmark_confidence} | EAR {gazeDiag.avg_ear} | blink {String(gazeDiag.is_blinking)} | ok {String(gazeDiag.gaze_reliable)}</div>
-              <div>State: {gazeDiag.anomaly_state} | out {String(gazeDiag.gaze_out_of_bounds_instant)} | dur {gazeDiag.temporal_gaze_duration_sec}s</div>
-              <div style={{ color: gazeDiag.strike_eligible ? "#f87171" : "#34d399" }}>
+              <div>
+                Base Gaze: ({gazeDiag.baseline_gaze?.yaw}°, {gazeDiag.baseline_gaze?.pitch}°) | Pose: (
+                {gazeDiag.baseline_head_pose?.yaw}°, {gazeDiag.baseline_head_pose?.pitch}°)
+              </div>
+              <div>
+                Live Gaze: ({gazeDiag.raw_gaze?.yaw}°, {gazeDiag.raw_gaze?.pitch}°) | Pose: (
+                {gazeDiag.raw_head_pose?.yaw}°, {gazeDiag.raw_head_pose?.pitch}°)
+              </div>
+              <div>
+                Rel (smoothed): yaw {gazeDiag.smoothed_gaze?.yaw}° | pitch{" "}
+                {gazeDiag.smoothed_gaze?.pitch}°
+              </div>
+              <div>
+                Tol: yaw ±{gazeDiag.thresholds?.yaw}° | up +{gazeDiag.thresholds?.pitch_up}° / dn -
+                {gazeDiag.thresholds?.pitch_down}°
+              </div>
+              <div>
+                Quality: conf {gazeDiag.landmark_confidence} | EAR {gazeDiag.avg_ear} | blink{" "}
+                {String(gazeDiag.is_blinking)} | ok {String(gazeDiag.gaze_reliable)}
+              </div>
+              <div>
+                State: {gazeDiag.anomaly_state} | out {String(gazeDiag.gaze_out_of_bounds_instant)}{" "}
+                | dur {gazeDiag.temporal_gaze_duration_sec}s
+              </div>
+              <div style={{ color: gazeDiag.strike_eligible ? "var(--danger-text)" : "var(--success-text)" }}>
                 Strike Eligible: {String(gazeDiag.strike_eligible)} ({gazeDiag.strike_reason})
               </div>
             </div>
@@ -555,10 +656,7 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
 
       {/* Strike 3 Force Termination Overlay */}
       {isTerminated && (
-        <TerminationModal
-          reason={terminationReason}
-          onExit={onExamTerminated}
-        />
+        <TerminationModal reason={terminationReason} onExit={onExamTerminated} />
       )}
     </div>
   );

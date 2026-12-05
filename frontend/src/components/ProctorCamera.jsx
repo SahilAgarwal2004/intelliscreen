@@ -160,7 +160,11 @@ export const ProctorCamera = ({
               rec.start();
               setTimeout(() => {
                 if (rec.state === "recording") {
-                  try { rec.stop(); } catch { /* ignore stop race */ }
+                  try {
+                    rec.stop();
+                  } catch {
+                    /* ignore stop race */
+                  }
                 }
                 if (isCapturingAudio) {
                   recordNextSlice();
@@ -194,7 +198,6 @@ export const ProctorCamera = ({
             canvas.height = 480;
             ctx.drawImage(video, 0, 0, 640, 480);
 
-            // Compress to JPEG 0.65 quality for crisp eye landmarks and object edge detection
             const frameBase64 = canvas.toDataURL("image/jpeg", 0.65);
 
             liveSocket.emit("media_frame", {
@@ -209,7 +212,6 @@ export const ProctorCamera = ({
             });
           }
         }, 500);
-
       } catch (err) {
         console.error("Camera & Mic capture error:", err);
         setMediaError("Camera/Mic access denied");
@@ -224,7 +226,11 @@ export const ProctorCamera = ({
       if (frameInterval) clearInterval(frameInterval);
       if (animFrame) cancelAnimationFrame(animFrame);
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        try { mediaRecorderRef.current.stop(); } catch { /* ignore stop race */ }
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          /* ignore stop race */
+        }
       }
       if (stream) {
         stream.getTracks().forEach((track) => {
@@ -239,24 +245,22 @@ export const ProctorCamera = ({
   }, [attemptId, sessionId]);
 
   return (
-    <div style={{
-      position: "fixed",
-      bottom: "24px",
-      right: "24px",
-      width: "240px",
-      zIndex: 50,
-      background: "#161616",
-      border: `2px solid ${strikes > 0 ? "var(--warning)" : "var(--border-strong)"}`,
-      borderRadius: "var(--radius-lg)",
-      overflow: "hidden",
-      boxShadow: strikes > 0 ? "var(--shadow-danger)" : "var(--shadow-lg)",
-      transition: "all var(--transition-normal)",
-    }}>
+    <div
+      className="proctor-camera-widget"
+      style={{
+        background: "#ffffff",
+        border: `1.5px solid ${strikes > 0 ? "var(--warning)" : "var(--border-strong)"}`,
+        borderRadius: "var(--radius-lg)",
+        overflow: "hidden",
+        boxShadow: "var(--shadow-lg)",
+        transition: "border-color var(--transition-normal), box-shadow var(--transition-normal)",
+      }}
+    >
       {/* Hidden offscreen canvas for snapshot generation */}
       <canvas ref={canvasRef} style={{ display: "none" }} />
 
       {/* Video Container */}
-      <div style={{ position: "relative", width: "100%", height: "150px", background: "#0c0c0c" }}>
+      <div style={{ position: "relative", width: "100%", height: "148px", background: "#0f172a" }}>
         <video
           ref={videoRef}
           muted
@@ -265,92 +269,111 @@ export const ProctorCamera = ({
             width: "100%",
             height: "100%",
             objectFit: "cover",
-            transform: "scaleX(-1)", // Mirror video
+            transform: "scaleX(-1)",
           }}
         />
 
-        {/* Radar Scanning Beam Overlay */}
-        <div className="radar-beam" />
-
         {/* Live Proctoring Badge */}
-        <div style={{
-          position: "absolute",
-          top: "8px",
-          left: "8px",
-          background: "rgba(18, 18, 18, 0.8)",
-          backdropFilter: "blur(8px)",
-          padding: "3px 8px",
-          borderRadius: "var(--radius-full)",
-          display: "flex",
-          alignItems: "center",
-          gap: "5px",
-          fontSize: "0.68rem",
-          fontWeight: 600,
-          color: mediaError ? "#f87171" : "#34d399",
-        }}>
-          <span style={{
-            width: "6px",
-            height: "6px",
-            borderRadius: "50%",
-            background: mediaError ? "#ef4444" : "#34d399",
-            boxShadow: mediaError ? "0 0 8px #ef4444" : "0 0 8px #34d399",
-          }} />
+        <div
+          style={{
+            position: "absolute",
+            top: "8px",
+            left: "8px",
+            background: "rgba(15, 23, 42, 0.82)",
+            padding: "3px 8px",
+            borderRadius: "var(--radius-full)",
+            display: "flex",
+            alignItems: "center",
+            gap: "5px",
+            fontSize: "0.66rem",
+            fontWeight: 700,
+            color: mediaError ? "#fca5a5" : "#6ee7b7",
+          }}
+        >
+          <span
+            style={{
+              width: "6px",
+              height: "6px",
+              borderRadius: "50%",
+              background: mediaError ? "#ef4444" : "#10b981",
+            }}
+          />
           {mediaError ? "NO MEDIA" : "PROCTORED"}
         </div>
 
         {/* Strike Indicator */}
-        <div style={{
-          position: "absolute",
-          top: "8px",
-          right: "8px",
-          background: strikes > 0 ? "rgba(239, 68, 68, 0.95)" : "rgba(18, 18, 18, 0.8)",
-          color: "#fff",
-          padding: "3px 8px",
-          borderRadius: "var(--radius-full)",
-          fontSize: "0.7rem",
-          fontWeight: 700,
-          display: "flex",
-          alignItems: "center",
-          gap: "4px",
-        }}>
+        <div
+          style={{
+            position: "absolute",
+            top: "8px",
+            right: "8px",
+            background: strikes > 0 ? "rgba(220, 38, 38, 0.94)" : "rgba(15, 23, 42, 0.82)",
+            color: "#ffffff",
+            padding: "3px 8px",
+            borderRadius: "var(--radius-full)",
+            fontSize: "0.66rem",
+            fontWeight: 700,
+            display: "flex",
+            alignItems: "center",
+            gap: "4px",
+          }}
+        >
           <AlertTriangle size={11} />
           {strikes} / {maxStrikes} STRIKES
         </div>
       </div>
 
       {/* Bottom Sensor Panel */}
-      <div style={{
-        padding: "8px 12px",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        fontSize: "0.75rem",
-        color: "var(--text-secondary)",
-        borderTop: "1px solid var(--border-subtle)",
-        background: "#161616",
-      }}>
-        {/* Camera Sensor Status */}
-        <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-          <Camera size={13} color="#c084fc" />
-          <span>Vision (1.5 FPS)</span>
+      <div
+        style={{
+          padding: "8px 12px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          fontSize: "0.75rem",
+          color: "var(--text-secondary)",
+          borderTop: "1px solid var(--border-subtle)",
+          background: "#ffffff",
+        }}
+      >
+        <div style={{ display: "flex", alignItems: "center", gap: "5px", fontWeight: 600 }}>
+          <Camera size={13} color="var(--brand-primary)" />
+          <span>Vision Monitor</span>
         </div>
 
-        {/* Mic Sensor VU Meter */}
         <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
-          <Mic size={13} color={audioLevel > 24 ? "var(--danger)" : audioLevel > 12 ? "var(--warning)" : "var(--success)"} />
-          <div style={{
-            width: "36px",
-            height: "6px",
-            background: "#222222",
-            borderRadius: "3px",
-            overflow: "hidden",
-          }}>
-            <div style={{
-              width: `${audioLevel}%`,
-              height: "100%",
-              background: audioLevel > 24 ? "var(--danger)" : audioLevel > 12 ? "var(--warning)" : "var(--success)",
-              transition: "width 0.1s ease-out",
-            }} />
+          <Mic
+            size={13}
+            color={
+              audioLevel > 24
+                ? "var(--danger)"
+                : audioLevel > 12
+                ? "var(--warning)"
+                : "var(--success)"
+            }
+          />
+          <div
+            style={{
+              width: "38px",
+              height: "6px",
+              background: "var(--bg-secondary)",
+              borderRadius: "3px",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                width: `${audioLevel}%`,
+                height: "100%",
+                background:
+                  audioLevel > 24
+                    ? "var(--danger)"
+                    : audioLevel > 12
+                    ? "var(--warning)"
+                    : "var(--success)",
+                transition: "width 0.1s ease-out",
+              }}
+            />
           </div>
         </div>
       </div>
