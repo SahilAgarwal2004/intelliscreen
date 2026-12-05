@@ -4,8 +4,9 @@
 
 ### 1.1 Architecture, Routing, and State Management
 
-The frontend is a React 19 + Vite single-page application using native `fetch` (no Axios or `react-router-dom`).
+The frontend is a React 19 + Vite single-page application using native `fetch` (no Axios or `react-router-dom`) and a centralized light-theme CSS design system ([index.css](../frontend/src/index.css)) built on slate/white surfaces (`#F8FAFC` / `#FFFFFF`), `#6D28D9` purple brand accents, `Plus Jakarta Sans` / `JetBrains Mono` typography, responsive layout breakpoints (`960px` and `720px`), and `prefers-reduced-motion` / `:focus-visible` accessibility styles.
 
+- **Brand Identity ([BrandLogo.jsx](../frontend/src/components/BrandLogo.jsx), [favicon.svg](../frontend/public/favicon.svg)):** `BrandMark` and `BrandLogo` provide a consistent geometric scanning-frame + vision-lens SVG mark and wordmark across the loading screen, navigation bar, footer, authentication card, candidate check-in, exam header, and completion screen, paired with a matching simplified SVG favicon.
 - **State-Driven View Router ([App.jsx](../frontend/src/App.jsx)):** `MainApp` manages seven views (`"landing"`, `"auth"`, `"dashboard"`, `"analytics"`, `"candidate_entry"`, `"exam_session"`, `"exam_submitted"`). On initialization:
   1. Checks `sessionStorage` (`"intelliscreen_active_exam"`) so page refreshes during an active exam restore `"exam_session"` directly.
   2. Otherwise checks `window.location.pathname.startsWith("/test/")` to extract an invite code and open `"candidate_entry"`.
@@ -16,11 +17,11 @@ The frontend is a React 19 + Vite single-page application using native `fetch` (
 
 ### 1.2 Educator Portal Components
 
-- **Navigation & Landing ([Navbar.jsx](../frontend/src/components/Navbar.jsx), [LandingPage.jsx](../frontend/src/pages/LandingPage.jsx)):** `Navbar` hides during `"exam_session"` to prevent accidental navigation away from active exams. `LandingPage` supports direct entry via either a raw shareable code or a pasted full URL (sanitizing query strings, hashes, and path segments).
-- **Authentication ([AuthPage.jsx](../frontend/src/pages/AuthPage.jsx)):** Supports Sign In and Register tabs; public registration submits `role: "educator"`.
+- **Navigation & Landing ([Navbar.jsx](../frontend/src/components/Navbar.jsx), [LandingPage.jsx](../frontend/src/pages/LandingPage.jsx)):** `Navbar` renders `BrandLogo` and hides during `"exam_session"` to prevent accidental navigation away from active exams. `LandingPage` presents the hero entry controls, direct code/URL join box (sanitizing query strings, hashes, and path segments), platform capabilities grid, 3-step workflow overview, and footer.
+- **Authentication ([AuthPage.jsx](../frontend/src/pages/AuthPage.jsx)):** Supports Sign In and Register mode toggles with password visibility toggle; public registration submits `role: "educator"`.
 - **Educator Control Center ([EducatorDashboard.jsx](../frontend/src/pages/EducatorDashboard.jsx), [CreateTestModal.jsx](../frontend/src/pages/CreateTestModal.jsx)):**
-  - Displays summary cards (total assessments, candidate submissions, active engine status) and assessment cards with separate **Copy Code** (`shareableLink`) and **Copy Link** (`/test/:code`) actions.
-  - `CreateTestModal` builds MCQ assessments with default `duration = 30` min, `maxAttempts = 1` (`min=1, max=5`), and per-question `marks >= 1` (`4` options per question).
+  - Displays summary cards (total assessments, candidate submissions, active engine status), search and status filter (`All` / `Active` / `Inactive`), and assessment cards with separate **Copy Code** (`shareableLink`) and **Copy Link** (`/test/:code`) actions.
+  - `CreateTestModal` provides a pinned-header/footer dialog (with `Escape`-to-close) for building MCQ assessments with default `duration = 30` min, `maxAttempts = 1` (`min=1, max=5`), and per-question `marks >= 1` (`4` options per question).
   - Supports toggling `isActive`, regenerating `shareableLink`, and deleting tests.
 - **Results & Proctoring Audit ([TestAnalytics.jsx](../frontend/src/pages/TestAnalytics.jsx)):**
   - Lists all candidate attempts with score/percentage, status badge, `Strikes: X/3`, `Logged Events`, and conditional `Raw Detections` (when consolidated occurrences exceed unique log count).
@@ -42,13 +43,13 @@ The frontend is a React 19 + Vite single-page application using native `fetch` (
   - Persists MCQ selections optimistically while calling `POST /api/candidate/answer`.
   - Supports a dev-only `?diag=1` query parameter (`import.meta.env.DEV`) to inspect real-time `gaze_diagnostics`.
 - **Proctoring Media Widget ([ProctorCamera.jsx](../frontend/src/components/ProctorCamera.jsx)):**
-  - Captures `640×480` JPEG frames (`0.65` quality) every **`500 ms`** (`2.0 FPS`; note UI footer label statically displays `"Vision (1.5 FPS)"`) and emits `media_frame`.
+  - Captures `640×480` JPEG frames (`0.65` quality) every **`500 ms`** (`2.0 FPS`; UI footer displays `"Vision Monitor"`) and emits `media_frame`.
   - Runs an `AudioContext` + `AnalyserNode` (`fftSize = 64`) VU meter (`<=12` green, `13–24` amber, `>24` red) and spawns a fresh `MediaRecorder` every **`2500 ms`** (`audio/webm;codecs=opus` fallback cascade) to emit standalone `audio_chunk` slices with peak `audioLevel`.
   - Listens to `track.onended` to emit `camera_interruption` / `microphone_interruption`. Unmounts immediately on termination or submission so camera/mic hardware LEDs turn off.
 - **Modals & Completion ([StrikeWarningModal.jsx](../frontend/src/components/StrikeWarningModal.jsx), [TerminationModal.jsx](../frontend/src/components/TerminationModal.jsx), [ExamSubmitted.jsx](../frontend/src/pages/ExamSubmitted.jsx)):**
-  - `StrikeWarningModal` plays a Web Audio sawtooth chime (`440 Hz → 880 Hz` over `0.35 s`) and enforces a `5`-second acknowledgment countdown before allowing the candidate to resume.
-  - `TerminationModal` locks the interface on Strike `3/3` and clears session tokens on exit.
-  - `ExamSubmitted` displays final score (`score / totalMarks`) and percentage (`>= 60%` highlighted green).
+  - `StrikeWarningModal` (`role="alertdialog"`, `aria-modal="true"`) plays a Web Audio sawtooth chime (`440 Hz → 880 Hz` over `0.35 s`) and enforces a `5`-second acknowledgment countdown before allowing the candidate to resume.
+  - `TerminationModal` (`role="alertdialog"`, `aria-modal="true"`) locks the interface on Strike `3/3` and clears session tokens on exit.
+  - `ExamSubmitted` displays final score (`score / totalMarks`), percentage (`>= 60%` highlighted green), and `BrandLogo` attribution.
 
 ---
 
