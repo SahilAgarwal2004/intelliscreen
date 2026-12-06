@@ -1,0 +1,44 @@
+services:
+  ai-service:
+    build:
+      context: ./services
+      dockerfile: Dockerfile
+    platform: linux/amd64
+    environment:
+      PORT: "8000"
+      INTELLISCREEN_ENV: "production"
+      INTELLISCREEN_LOG_LEVEL: "INFO"
+      INTELLISCREEN_STT_DEVICE: "cpu"
+      INTELLISCREEN_AI_SHARED_SECRET: "${AI_SERVICE_SHARED_SECRET:-dev-local-ai-secret}"
+      INTELLISCREEN_CORS_ORIGINS: "http://localhost:5001"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ai_model_cache:/app/.cache
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      PORT: "5001"
+      NODE_ENV: "production"
+      MONGO_URI: "${MONGO_URI:?Set MONGO_URI to MongoDB Atlas or external MongoDB URI}"
+      DB_NAME: "${DB_NAME:-intelliscreen}"
+      JWT_SECRET: "${JWT_SECRET:?Set a strong JWT_SECRET}"
+      JWT_EXPIRES_IN: "7d"
+      CORS_ORIGIN: "${CORS_ORIGIN:-http://localhost:5173}"
+      PYTHON_AI_SERVICE_URL: "http://ai-service:8000/api/v1"
+      AI_SERVICE_SHARED_SECRET: "${AI_SERVICE_SHARED_SECRET:-dev-local-ai-secret}"
+      MAX_CONCURRENT_EXAMS: "5"
+      MAX_TEST_DURATION_MINUTES: "60"
+    ports:
+      - "5001:5001"
+    depends_on:
+      ai-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ai_model_cache:

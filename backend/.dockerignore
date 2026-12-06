@@ -1,0 +1,9 @@
+node_modules
+npm-debug.log*
+.env
+.env.*
+!.env.example
+.DS_Store
+test_all_endpoints.js
+test_audio_strike_regression.js
+*.log

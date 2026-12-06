@@ -15,6 +15,7 @@ All technical descriptions, schemas, routes, thresholds, equations, and test res
 | 5 | [API_AND_DATABASE.md](./API_AND_DATABASE.md) | Complete REST API reference (Node.js & FastAPI), Socket.IO event catalog, Mongoose Entity-Relationship diagram, and full collection data dictionary with constraints and status values. |
 | 6 | [TESTING_AND_RESULTS.md](./TESTING_AND_RESULTS.md) | Automated unit, regression, API/security, browser E2E, and real-media verification methodology; verified check counts (247 combined checks across 4 suites); performance benchmarking setup; engineering challenges & fixes; and explicit boundaries of unrecorded metrics. |
 | 7 | [SECURITY_AND_LIMITATIONS.md](./SECURITY_AND_LIMITATIONS.md) | Implemented authentication, authorization, rate limiting, CORS, and biometric data minimization safeguards; technical, fairness, and scalability limitations; and demonstration vs. production readiness gap analysis. |
+| 8 | [DEPLOYMENT_GUIDE.md](./DEPLOYMENT_GUIDE.md) | Phase 3.1 containerization, Azure Container Apps Consumption architecture, Vercel & MongoDB Atlas configuration, model licensing/caching, cold-start readiness, and cost-protection guide. |
 
 ## Repository Quick Reference
 
