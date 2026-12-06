@@ -10,7 +10,6 @@ import {
   FileSearch,
   Lock,
 } from "lucide-react";
-import { BrandLogo } from "../components/BrandLogo";
 
 export const LandingPage = ({ onGoToAuth, onGoToCandidate, onTestCodeSubmit }) => {
   const [testCodeInput, setTestCodeInput] = useState("");
@@ -367,50 +366,6 @@ export const LandingPage = ({ onGoToAuth, onGoToCandidate, onTestCodeSubmit }) =
           </div>
         </div>
       </section>
-
-      {/* Footer */}
-      <footer
-        style={{
-          background: "#ffffff",
-          borderTop: "1px solid var(--border-subtle)",
-          padding: "24px",
-        }}
-      >
-        <div
-          style={{
-            maxWidth: "1180px",
-            margin: "0 auto",
-            display: "flex",
-            flexWrap: "wrap",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "12px",
-            fontSize: "0.83rem",
-            color: "var(--text-muted)",
-          }}
-        >
-          <div style={{ display: "inline-flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-            <BrandLogo size="sm" />
-            <span>— Explainable AI-Proctored Assessment Platform</span>
-          </div>
-          <div style={{ display: "flex", gap: "18px" }}>
-            <button
-              type="button"
-              onClick={onGoToAuth}
-              style={{ color: "var(--text-secondary)", fontWeight: 500 }}
-            >
-              Educator Portal
-            </button>
-            <button
-              type="button"
-              onClick={onGoToCandidate}
-              style={{ color: "var(--text-secondary)", fontWeight: 500 }}
-            >
-              Candidate Portal
-            </button>
-          </div>
-        </div>
-      </footer>
     </div>
   );
 };

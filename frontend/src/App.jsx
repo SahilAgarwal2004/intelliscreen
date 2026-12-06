@@ -152,6 +152,48 @@ function MainApp() {
           />
         )}
       </main>
+
+      {currentView !== "exam_session" && (
+        <footer
+          style={{
+            borderTop: "1px solid var(--border-subtle)",
+            background: "var(--bg-primary)",
+            padding: "14px 24px",
+          }}
+        >
+          <div
+            style={{
+              maxWidth: "1180px",
+              margin: "0 auto",
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "8px 16px",
+              fontSize: "0.78rem",
+              color: "var(--text-muted)",
+            }}
+          >
+            <div style={{ display: "inline-flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+              <BrandLogo size="sm" />
+              <span>· Explainable AI-Proctored Assessment Platform · Licensed under AGPL-3.0-only</span>
+            </div>
+            <a
+              href={import.meta.env.VITE_SOURCE_CODE_URL || "https://github.com/SahilAgarwal2004/intelliscreen"}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                color: "var(--text-secondary)",
+                fontWeight: 500,
+                textDecoration: "underline",
+                textUnderlineOffset: "3px",
+              }}
+            >
+              Source Code
+            </a>
+          </div>
+        </footer>
+      )}
     </div>
   );
 }

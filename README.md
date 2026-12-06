@@ -144,3 +144,11 @@ npm run build
 - **MongoDB unavailable locally:** In development (`NODE_ENV !== "production"`), `backend/src/db/index.js` automatically falls back to `mongodb-memory-server` if Atlas and local MongoDB are unreachable.
 - **Audio WebM decoding:** `av` (PyAV) is included in `services/pyproject.toml` to decode browser `audio/webm;codecs=opus` chunks without requiring a system `ffmpeg` binary.
 - **Camera/Microphone permissions:** Browser `getUserMedia` requires `localhost` or HTTPS.
+
+---
+
+## License & Corresponding Source
+
+- **License:** IntelliScreen's original application source code is licensed under **GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)** — see [LICENSE](./LICENSE).
+- **Third-Party Notices:** Pre-trained models, Python/Node libraries (`ultralytics` / YOLOv8n AGPL-3.0, PyTorch BSD-3-Clause, MediaPipe Apache-2.0, YuNet MIT, Silero VAD MIT, Faster-Whisper MIT, PyAV BSD-3-Clause / FFmpeg), and container OS packages remain under their respective licenses — see [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+- **Corresponding Source & Reproducible Container Builds:** Full source code, Dockerfiles, `.env.example` templates, and Azure/Vercel deployment documentation are maintained at <https://github.com/SahilAgarwal2004/intelliscreen> and documented in [docs/DEPLOYMENT_GUIDE.md](./docs/DEPLOYMENT_GUIDE.md).
