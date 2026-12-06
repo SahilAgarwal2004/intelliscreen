@@ -64,13 +64,13 @@ class VisionPipelineConfig:
     landmark_backend: str = "mediapipe"
     head_yaw_threshold: float = 30.0
     head_pitch_threshold: float = 25.0
-    gaze_yaw_threshold: float = 25.0
-    gaze_pitch_threshold: float = 20.0
+    gaze_yaw_threshold: float = 16.0
+    gaze_pitch_threshold: float = 14.0
     gaze_iris_yaw_scale: float = 45.0
     gaze_iris_pitch_scale: float = 35.0
     enable_objects: bool = True
     object_stride: int = 3
-    object_confidence: float = 0.4
+    object_confidence: float = 0.32
     low_light_threshold: float = 40.0
     blur_threshold: float = 40.0
 

@@ -15,11 +15,15 @@ def test_default_settings_values():
     assert settings.vision_target_fps == 10.0
     assert settings.vision_frame_width == 640
     assert settings.vision_frame_height == 480
-    assert settings.gaze_yaw_threshold == 22.0
-    assert settings.gaze_pitch_up_threshold == 18.0
-    assert settings.gaze_pitch_down_threshold == 22.0
-    assert settings.temporal_normal_look_away_max_sec == 1.5
-    assert settings.temporal_suspicious_look_away_min_sec == 2.0
+    assert settings.gaze_yaw_threshold == 16.0
+    assert settings.gaze_pitch_threshold == 14.0
+    assert settings.gaze_pitch_up_threshold == 14.0
+    assert settings.gaze_pitch_down_threshold == 14.0
+    assert settings.gaze_iris_yaw_scale == 45.0
+    assert settings.gaze_iris_pitch_scale == 35.0
+    assert settings.object_confidence_threshold == 0.32
+    assert settings.temporal_normal_look_away_max_sec == 1.2
+    assert settings.temporal_suspicious_look_away_min_sec == 1.5
     assert settings.temporal_phone_presence_alert_sec == 0.8
     assert settings.gaze_diagnostics is False
 

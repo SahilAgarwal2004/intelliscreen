@@ -43,7 +43,7 @@ class TemporalEngineConfig:
     extended_absence_sec: float = 10.0
     multiple_faces_alert_sec: float = 1.0
     phone_presence_alert_sec: float = 2.0
-    prolonged_look_away_sec: float = 4.0
+    prolonged_look_away_sec: float = 1.5
     directional_look_away_sec: float = 2.0
     head_turn_sec: float = 2.0
     speech_alert_sec: float = 2.0
