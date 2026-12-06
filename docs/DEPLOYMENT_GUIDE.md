@@ -137,12 +137,12 @@ See [services/.env.example](../services/.env.example):
 ## 5. Platform Setup Checklist
 
 ### GitHub Container Registry (GHCR) — Published Immutable Images
-Images are built for `linux/amd64` and published cleanly via [.github/workflows/publish-images.yml](../.github/workflows/publish-images.yml) (workflow run `47645320682`, `GITHUB_TOKEN` with `packages: write`), corresponding to tested source revision **`a96475a8ae7ddc313f4e6562045533dd38bc695a`** (`main`; subsequent doc updates only change `docs/`, which Dockerfiles exclude):
+Images are built for `linux/amd64` and published cleanly via [.github/workflows/publish-images.yml](../.github/workflows/publish-images.yml) (workflow run `47668524439`, `GITHUB_TOKEN` with `packages: write`), corresponding to tested source revision **`86e732ecba7c504d8e9f9fb0d500c8553f811181`** (`main`; subsequent doc updates only change `docs/`, which Dockerfiles exclude and `workflow_dispatch` does not rebuild):
 
 | Service | Immutable Digest Reference (Use in Azure Container Apps) | Convenience Tag | Platform | Visibility |
 | :--- | :--- | :--- | :---: | :---: |
-| **Backend (`backend/`)** | `ghcr.io/sahilagarwal2004/intelliscreen-backend@sha256:d0db141414d4b70321ad758000be4646516451bc2511032ca54edbb3801e2d9f` | `:a96475a8ae7ddc313f4e6562045533dd38bc695a`, `:latest` | `linux/amd64` | Public |
-| **AI Service (`services/`)** | `ghcr.io/sahilagarwal2004/intelliscreen-ai@sha256:a3c1009df20d49211ec15628de8403d120e0a95467fce3b2515303550f409cd7` | `:a96475a8ae7ddc313f4e6562045533dd38bc695a`, `:latest` | `linux/amd64` | Public |
+| **Backend (`backend/`)** | `ghcr.io/sahilagarwal2004/intelliscreen-backend@sha256:8e3cb2cfb4ae06cf5c7d56e6a070d5e789671a1a06700b31af2e770b6f1ed8dd` | `:86e732ecba7c504d8e9f9fb0d500c8553f811181`, `:latest` | `linux/amd64` | Public |
+| **AI Service (`services/`)** | `ghcr.io/sahilagarwal2004/intelliscreen-ai@sha256:525d9241b4ebfcb2fdc2915332fa3742e18ecd248000c294bf93312beba7eae8` | `:86e732ecba7c504d8e9f9fb0d500c8553f811181`, `:latest` | `linux/amd64` | Public |
 
 Both packages allow anonymous public pulls (no Azure Container Apps registry credentials required) and include `org.opencontainers.image.source`, `org.opencontainers.image.revision`, and `org.opencontainers.image.licenses=AGPL-3.0-only` OCI metadata.
 
