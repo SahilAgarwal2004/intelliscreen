@@ -134,13 +134,15 @@ See [services/.env.example](../services/.env.example):
 
 ## 5. Platform Setup Checklist
 
-### GitHub Container Registry (GHCR)
-1. Authenticate Docker with a GitHub Personal Access Token (`write:packages`):
-   `echo "$GHCR_TOKEN" | docker login ghcr.io -u <github-username> --password-stdin`
-2. Build and push `linux/amd64` images tagged by Git SHA and `latest`:
-   - `ghcr.io/<github-username>/intelliscreen-backend:<tag>`
-   - `ghcr.io/<github-username>/intelliscreen-ai:<tag>`
-3. Keep packages public (no pull secret cost) or attach a read-only GHCR PAT as an ACA registry secret if private.
+### GitHub Container Registry (GHCR) — Published Immutable Images
+Images are built for `linux/amd64` and published cleanly via [.github/workflows/publish-images.yml](../.github/workflows/publish-images.yml) (workflow run `47645320682`, `GITHUB_TOKEN` with `packages: write`), corresponding to tested source revision **`a96475a8ae7ddc313f4e6562045533dd38bc695a`** (`main`; subsequent doc updates only change `docs/`, which Dockerfiles exclude):
+
+| Service | Immutable Digest Reference (Use in Azure Container Apps) | Convenience Tag | Platform | Visibility |
+| :--- | :--- | :--- | :---: | :---: |
+| **Backend (`backend/`)** | `ghcr.io/sahilagarwal2004/intelliscreen-backend@sha256:d0db141414d4b70321ad758000be4646516451bc2511032ca54edbb3801e2d9f` | `:a96475a8ae7ddc313f4e6562045533dd38bc695a`, `:latest` | `linux/amd64` | Public |
+| **AI Service (`services/`)** | `ghcr.io/sahilagarwal2004/intelliscreen-ai@sha256:a3c1009df20d49211ec15628de8403d120e0a95467fce3b2515303550f409cd7` | `:a96475a8ae7ddc313f4e6562045533dd38bc695a`, `:latest` | `linux/amd64` | Public |
+
+Both packages allow anonymous public pulls (no Azure Container Apps registry credentials required) and include `org.opencontainers.image.source`, `org.opencontainers.image.revision`, and `org.opencontainers.image.licenses=AGPL-3.0-only` OCI metadata.
 
 ### MongoDB Atlas M0 (Free Shared Tier)
 1. Create an **M0 Free** cluster in the same cloud/region as Azure Container Apps (e.g., `Azure` provider in your chosen region) to minimize latency.
