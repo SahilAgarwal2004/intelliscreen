@@ -10,6 +10,11 @@ const generateShareableCode = () => {
   return crypto.randomBytes(6).toString("hex");
 };
 
+const getTestLimits = () => ({
+  maxDurationMinutes: Math.max(1, parseInt(process.env.MAX_TEST_DURATION_MINUTES || "180", 10) || 180),
+  maxQuestions: Math.max(1, parseInt(process.env.MAX_QUESTIONS_PER_TEST || "50", 10) || 50),
+});
+
 // @desc    Create a new MCQ test with questions
 // @route   POST /api/tests
 // @access  Private (Admin / Educator)
@@ -31,8 +36,23 @@ export const createTest = asyncHandler(async (req, res) => {
     );
   }
 
+  const { maxDurationMinutes, maxQuestions } = getTestLimits();
+  const numericDuration = Number(duration);
+  if (!Number.isFinite(numericDuration) || numericDuration < 1 || numericDuration > maxDurationMinutes) {
+    throw new ApiError(
+      400,
+      `Test duration must be between 1 and ${maxDurationMinutes} minutes`
+    );
+  }
+
   if (questions.length === 0) {
     throw new ApiError(400, "A test must contain at least one question");
+  }
+  if (questions.length > maxQuestions) {
+    throw new ApiError(
+      400,
+      `A test cannot exceed ${maxQuestions} questions`
+    );
   }
 
   // Validate each question
@@ -184,9 +204,19 @@ export const updateTest = asyncHandler(async (req, res) => {
     throw new ApiError(404, "Test not found or access denied");
   }
 
+  const { maxDurationMinutes, maxQuestions } = getTestLimits();
   if (title) test.title = title.trim();
   if (description !== undefined) test.description = description.trim();
-  if (duration) test.duration = Number(duration);
+  if (duration !== undefined) {
+    const numericDuration = Number(duration);
+    if (!Number.isFinite(numericDuration) || numericDuration < 1 || numericDuration > maxDurationMinutes) {
+      throw new ApiError(
+        400,
+        `Test duration must be between 1 and ${maxDurationMinutes} minutes`
+      );
+    }
+    test.duration = numericDuration;
+  }
   if (isActive !== undefined) test.isActive = Boolean(isActive);
   if (maxAttempts) test.maxAttempts = Number(maxAttempts);
   if (startTime) test.startTime = new Date(startTime);
@@ -195,6 +225,9 @@ export const updateTest = asyncHandler(async (req, res) => {
   if (questions && Array.isArray(questions)) {
     if (questions.length === 0) {
       throw new ApiError(400, "A test must contain at least one question");
+    }
+    if (questions.length > maxQuestions) {
+      throw new ApiError(400, `A test cannot exceed ${maxQuestions} questions`);
     }
     for (let i = 0; i < questions.length; i++) {
       const q = questions[i];

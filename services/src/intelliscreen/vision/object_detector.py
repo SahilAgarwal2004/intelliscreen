@@ -20,7 +20,7 @@ from intelliscreen.vision.preprocessor import PreprocessedFrame
 
 logger = get_logger("object_detector")
 
-DEFAULT_WEIGHTS_DIR = os.path.join(
+DEFAULT_WEIGHTS_DIR = os.environ.get("INTELLISCREEN_MODEL_DIR", "").strip() or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
     "models",
     "weights",
@@ -94,6 +94,7 @@ class ProctoringObjectDetector:
         self._last_processed_frame_index: int = -1
 
         try:
+            os.makedirs(os.path.dirname(self.model_path) or ".", exist_ok=True)
             self.model = YOLO(self.model_path)
             logger.info(
                 f"ProctoringObjectDetector initialized from {self.model_path} "

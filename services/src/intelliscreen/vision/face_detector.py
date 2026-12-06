@@ -25,7 +25,7 @@ DEFAULT_YUNET_URL = (
     "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/"
     "face_detection_yunet_2023mar.onnx"
 )
-DEFAULT_WEIGHTS_DIR = os.path.join(
+DEFAULT_WEIGHTS_DIR = os.environ.get("INTELLISCREEN_MODEL_DIR", "").strip() or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
     "models",
     "weights",

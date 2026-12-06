@@ -1,3 +1,24 @@
+export const getApiBaseUrl = () => {
+  const configured = import.meta.env?.VITE_API_URL;
+  return configured ? String(configured).trim().replace(/\/+$/, "") : "";
+};
+
+export const getSocketBaseUrl = () => {
+  const socketUrl = import.meta.env?.VITE_SOCKET_URL;
+  if (socketUrl && String(socketUrl).trim()) {
+    return String(socketUrl).trim().replace(/\/+$/, "");
+  }
+  const apiUrl = getApiBaseUrl();
+  if (apiUrl) return apiUrl;
+  return typeof window !== "undefined" ? window.location.origin : "";
+};
+
+export const buildApiUrl = (endpoint) => {
+  const base = getApiBaseUrl();
+  if (!base) return endpoint;
+  return endpoint.startsWith("/") ? `${base}${endpoint}` : `${base}/${endpoint}`;
+};
+
 export async function apiRequest(endpoint, options = {}) {
   const token = localStorage.getItem("intelliscreen_token");
 
@@ -12,7 +33,7 @@ export async function apiRequest(endpoint, options = {}) {
     headers,
   };
 
-  const response = await fetch(endpoint, config);
+  const response = await fetch(buildApiUrl(endpoint), config);
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok) {
@@ -27,6 +48,21 @@ export async function apiRequest(endpoint, options = {}) {
 }
 
 // ----------------------------------------------------
+// System Readiness API
+// ----------------------------------------------------
+export const systemApi = {
+  getReadiness: async () => {
+    const response = await fetch(buildApiUrl("/api/ready"));
+    const data = await response.json().catch(() => ({}));
+    return {
+      ok: response.ok,
+      status: response.status,
+      ...data,
+    };
+  },
+};
+
+// ----------------------------------------------------
 // Authentication API
 // ----------------------------------------------------
 export const authApi = {
@@ -36,10 +72,16 @@ export const authApi = {
       body: JSON.stringify({ email, password }),
     }),
 
-  register: (name, email, password, role = "educator") =>
+  register: (name, email, password, role = "educator", inviteCode = undefined) =>
     apiRequest("/api/auth/register", {
       method: "POST",
-      body: JSON.stringify({ name, email, password, role }),
+      body: JSON.stringify({
+        name,
+        email,
+        password,
+        role,
+        ...(inviteCode ? { inviteCode } : {}),
+      }),
     }),
 
   getMe: () => apiRequest("/api/auth/me"),
@@ -114,6 +156,7 @@ export const candidateApi = {
   startAttempt: (payload) =>
     apiRequest("/api/candidate/start-attempt", {
       method: "POST",
+      headers: candidateAuthHeader(),
       body: JSON.stringify(payload),
     }),
 

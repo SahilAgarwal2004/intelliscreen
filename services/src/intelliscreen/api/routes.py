@@ -1,11 +1,13 @@
 """API Routes for Candidate Proctoring, WebRTC Frame Ingestion, and Exam Audit Reports."""
 
 import base64
+import hmac
 import time
 from typing import Any
 
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile, status
+from fastapi.responses import JSONResponse
 
 from intelliscreen.api.schemas import (
     AudioBase64Request,
@@ -58,10 +60,66 @@ GAZE_EVENT_TYPES = {
 router = APIRouter(prefix="/api/v1", tags=["Proctoring"])
 manager = SessionManager.get_instance()
 
+MAX_BASE64_PAYLOAD_CHARS = 5_500_000
+
+
+def verify_ai_secret(
+    x_ai_service_secret: str | None = Header(default=None, alias="X-AI-Service-Secret"),
+) -> None:
+    """Enforce shared-secret authentication between backend and internal AI service when configured."""
+    expected = str(getattr(get_settings(), "ai_shared_secret", "") or "").strip()
+    if not expected:
+        return
+    if not x_ai_service_secret or not hmac.compare_digest(x_ai_service_secret, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Unauthorized AI service request",
+        )
+
+
+def _require_ai_ready() -> None:
+    """Ensure AI models are loaded or return 503 during cold start initialization."""
+    try:
+        manager.ensure_initialized(wait_timeout=15.0)
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI proctoring models are initializing. Please retry shortly.",
+            headers={"Retry-After": "5"},
+        ) from exc
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"AI proctoring models unavailable: {exc}",
+        ) from exc
+
+
+def _resolve_session_for_ingestion(session_id: str, require_existing: str | None):
+    """Retrieve an existing AI session when strict continuity is requested, or auto-provision in standalone mode."""
+    strict = (require_existing or "").strip().lower() in ("1", "true", "yes")
+    if strict:
+        try:
+            return manager.get_session(session_id)
+        except SessionError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "AI_SESSION_NOT_FOUND",
+                    "message": "AI session state was reset; re-initialization required.",
+                },
+            ) from exc
+    try:
+        return manager.get_or_create_session(session_id)
+    except SessionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
 
 @router.get("/health", tags=["System"])
 def health_check() -> dict[str, str]:
-    """Health check endpoint confirming AI proctoring service readiness."""
+    """Lightweight liveness check confirming FastAPI process responsiveness."""
     return {
         "status": "healthy",
         "service": "IntelliScreen AI Proctoring",
@@ -69,9 +127,28 @@ def health_check() -> dict[str, str]:
     }
 
 
-@router.post("/baseline/validate", response_model=BaselineValidateResponse, tags=["Proctoring"])
+@router.get("/ready", tags=["System"])
+def readiness_check() -> JSONResponse:
+    """Truthful readiness endpoint reporting vision and audio model initialization state."""
+    readiness = manager.get_readiness()
+    code = status.HTTP_200_OK if readiness["ready"] else status.HTTP_503_SERVICE_UNAVAILABLE
+    return JSONResponse(status_code=code, content=readiness)
+
+
+@router.post(
+    "/baseline/validate",
+    response_model=BaselineValidateResponse,
+    tags=["Proctoring"],
+    dependencies=[Depends(verify_ai_secret)],
+)
 def validate_baseline_photo(req: BaselineValidateRequest) -> BaselineValidateResponse:
     """Validate whether a candidate check-in frame or captured photo is usable as a baseline."""
+    if len(req.image_base64) > MAX_BASE64_PAYLOAD_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Baseline image payload exceeds maximum allowed size.",
+        )
+    _require_ai_ready()
     res = validate_baseline_base64(
         image_base64=req.image_base64,
         vision_pipeline=manager.vision_pipeline,
@@ -88,9 +165,20 @@ def validate_baseline_photo(req: BaselineValidateRequest) -> BaselineValidateRes
     )
 
 
-@router.post("/baseline/calibrate-gaze", response_model=GazeCalibrateResponse, tags=["Proctoring"])
+@router.post(
+    "/baseline/calibrate-gaze",
+    response_model=GazeCalibrateResponse,
+    tags=["Proctoring"],
+    dependencies=[Depends(verify_ai_secret)],
+)
 def calibrate_gaze_endpoint(req: GazeCalibrateRequest) -> GazeCalibrateResponse:
     """Calibrate natural screen-viewing gaze baseline and tolerances from check-in frames."""
+    if any(len(f) > MAX_BASE64_PAYLOAD_CHARS for f in req.frames):
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Calibration frame payload exceeds maximum allowed size.",
+        )
+    _require_ai_ready()
     cal = calibrate_screen_gaze(
         frames_b64=req.frames,
         vision_pipeline=manager.vision_pipeline,
@@ -124,7 +212,12 @@ def calibrate_gaze_endpoint(req: GazeCalibrateRequest) -> GazeCalibrateResponse:
     )
 
 
-@router.post("/sessions/start", response_model=SessionStartResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/sessions/start",
+    response_model=SessionStartResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(verify_ai_secret)],
+)
 def start_session(req: SessionStartRequest) -> SessionStartResponse:
     """Initialize a new candidate exam session or resume an existing active session."""
     if req.require_baseline and not (req.baseline_photo and req.baseline_photo.strip()):
@@ -132,6 +225,7 @@ def start_session(req: SessionStartRequest) -> SessionStartResponse:
             status_code=422,
             detail="A valid baseline reference photo is required to start the proctoring session.",
         )
+    _require_ai_ready()
 
     baseline_validation = None
     if req.baseline_photo and req.baseline_photo.strip():
@@ -146,18 +240,24 @@ def start_session(req: SessionStartRequest) -> SessionStartResponse:
                 detail=baseline_validation.message,
             )
 
-    if req.session_id and req.session_id.strip():
-        session = manager.get_or_create_session(
-            session_id=req.session_id.strip(),
-            candidate_id=req.candidate_id,
-            test_id=req.test_id,
-        )
-    else:
-        session = manager.create_session(
-            candidate_id=req.candidate_id,
-            test_id=req.test_id,
-            session_id=req.session_id,
-        )
+    try:
+        if req.session_id and req.session_id.strip():
+            session = manager.get_or_create_session(
+                session_id=req.session_id.strip(),
+                candidate_id=req.candidate_id,
+                test_id=req.test_id,
+            )
+        else:
+            session = manager.create_session(
+                candidate_id=req.candidate_id,
+                test_id=req.test_id,
+                session_id=req.session_id,
+            )
+    except SessionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
 
     # Apply validated baseline geometry ratios (never retain raw biometric photo in RAM)
     if baseline_validation is not None and session.baseline_face_aspect_ratio is None:
@@ -207,15 +307,34 @@ def start_session(req: SessionStartRequest) -> SessionStartResponse:
     )
 
 
-@router.post("/sessions/{session_id}/frame", response_model=RealtimeFrameResponse)
+@router.post(
+    "/sessions/{session_id}/end",
+    dependencies=[Depends(verify_ai_secret)],
+)
+def close_proctoring_session(session_id: str) -> dict[str, str]:
+    """Idempotently close and prune an active AI proctoring session from in-memory capacity."""
+    try:
+        manager.end_session(session_id)
+    except SessionError:
+        pass
+    return {"session_id": session_id, "status": "ENDED"}
+
+
+@router.post(
+    "/sessions/{session_id}/frame",
+    response_model=RealtimeFrameResponse,
+    dependencies=[Depends(verify_ai_secret)],
+)
 async def process_frame_multipart(
     session_id: str,
     file: UploadFile = File(..., description="JPEG/PNG encoded video frame from WebRTC canvas"),
     frame_index: int = Form(0),
     timestamp_ms: float = Form(0.0),
+    x_require_existing_session: str | None = Header(default=None, alias="X-Require-Existing-Session"),
 ) -> RealtimeFrameResponse:
     """Primary WebRTC ingestion endpoint receiving raw image frame bytes via multipart/form-data."""
-    session = manager.get_or_create_session(session_id)
+    _require_ai_ready()
+    session = _resolve_session_for_ingestion(session_id, x_require_existing_session)
 
     raw_bytes = await file.read()
     if not raw_bytes:
@@ -235,13 +354,24 @@ async def process_frame_multipart(
     )
 
 
-@router.post("/sessions/{session_id}/frame-base64", response_model=RealtimeFrameResponse)
+@router.post(
+    "/sessions/{session_id}/frame-base64",
+    response_model=RealtimeFrameResponse,
+    dependencies=[Depends(verify_ai_secret)],
+)
 def process_frame_base64(
     session_id: str,
     req: FrameBase64Request,
+    x_require_existing_session: str | None = Header(default=None, alias="X-Require-Existing-Session"),
 ) -> RealtimeFrameResponse:
     """Alternative frame ingestion endpoint receiving base64-encoded image payloads."""
-    session = manager.get_or_create_session(session_id)
+    if len(req.image_base64) > MAX_BASE64_PAYLOAD_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Image frame payload exceeds maximum allowed size.",
+        )
+    _require_ai_ready()
+    session = _resolve_session_for_ingestion(session_id, x_require_existing_session)
 
     try:
         # Strip data URL prefix if present (e.g. data:image/jpeg;base64,...)
@@ -263,13 +393,24 @@ def process_frame_base64(
     )
 
 
-@router.post("/sessions/{session_id}/audio-chunk", response_model=RealtimeAudioResponse)
+@router.post(
+    "/sessions/{session_id}/audio-chunk",
+    response_model=RealtimeAudioResponse,
+    dependencies=[Depends(verify_ai_secret)],
+)
 def process_audio_chunk(
     session_id: str,
     req: AudioBase64Request,
+    x_require_existing_session: str | None = Header(default=None, alias="X-Require-Existing-Session"),
 ) -> RealtimeAudioResponse:
     """Ingest base64-encoded audio chunk, run VAD and acoustic analysis, and evaluate suspicion."""
-    session = manager.get_or_create_session(session_id)
+    if len(req.audio_base64) > MAX_BASE64_PAYLOAD_CHARS:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Audio chunk payload exceeds maximum allowed size.",
+        )
+    _require_ai_ready()
+    session = _resolve_session_for_ingestion(session_id, x_require_existing_session)
 
     try:
         with manager.audio_lock:
@@ -361,7 +502,7 @@ def process_audio_chunk(
     )
 
 
-@router.post("/sessions/{session_id}/test-incident")
+@router.post("/sessions/{session_id}/test-incident", dependencies=[Depends(verify_ai_secret)])
 def record_test_incident(
     session_id: str,
     req: TestIncidentRequest,
@@ -375,7 +516,11 @@ def record_test_incident(
     return {"status": "recorded", "incident": incident_str}
 
 
-@router.get("/sessions/{session_id}/summary", response_model=SessionSummaryResponse)
+@router.get(
+    "/sessions/{session_id}/summary",
+    response_model=SessionSummaryResponse,
+    dependencies=[Depends(verify_ai_secret)],
+)
 def get_session_summary(session_id: str) -> SessionSummaryResponse:
     """Generate final exam proctoring audit report with breakdown of all violations."""
     try:

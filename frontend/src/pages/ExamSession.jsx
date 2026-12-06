@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import io from "socket.io-client";
-import { Clock, ChevronLeft, ChevronRight, CheckCircle2, Send } from "lucide-react";
-import { candidateApi } from "../api/client";
+import { Clock, ChevronLeft, ChevronRight, CheckCircle2, Send, AlertCircle } from "lucide-react";
+import { candidateApi, getSocketBaseUrl } from "../api/client";
 import { BrandMark } from "../components/BrandLogo";
 import { ProctorCamera } from "../components/ProctorCamera";
 import { StrikeWarningModal } from "../components/StrikeWarningModal";
@@ -41,6 +41,7 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
   const [terminationReason, setTerminationReason] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [socket, setSocket] = useState(null);
+  const [proctoringStatus, setProctoringStatus] = useState(null); // { status, message }
   const isSubmittingRef = useRef(false);
   const [showGazeDiag, setShowGazeDiag] = useState(
     () => import.meta.env.DEV && new URLSearchParams(window.location.search).get("diag") === "1"
@@ -127,7 +128,7 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
   useEffect(() => {
     const candidateToken =
       examData.candidateToken || sessionStorage.getItem("intelliscreen_candidate_token");
-    const newSocket = io(window.location.origin, {
+    const newSocket = io(getSocketBaseUrl(), {
       auth: { token: candidateToken },
       transports: ["websocket", "polling"],
     });
@@ -142,6 +143,14 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
           "Your assessment attempt was terminated due to proctoring policy violations."
         );
       }
+      setProctoringStatus(null);
+    });
+    newSocket.on("proctoring_status", (data) => {
+      if (!data || data.status === "connected" || data.status === "reconnected") {
+        setProctoringStatus(null);
+      } else {
+        setProctoringStatus(data);
+      }
     });
     newSocket.on("warning_issued", handleWarningIssued);
     newSocket.on("force_terminate", handleForceTerminate);
@@ -150,7 +159,17 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
     }
 
     newSocket.on("connect", () => {
+      setProctoringStatus(null);
       newSocket.emit("join_proctoring", { attemptId, sessionId, candidateToken });
+    });
+
+    newSocket.on("disconnect", () => {
+      if (!isSubmittingRef.current) {
+        setProctoringStatus({
+          status: "reconnecting",
+          message: "Connection to proctoring monitor interrupted. Reconnecting automatically…",
+        });
+      }
     });
 
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -158,6 +177,7 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
 
     return () => {
       newSocket.off("joined_session");
+      newSocket.off("proctoring_status");
       newSocket.off("warning_issued", handleWarningIssued);
       newSocket.off("force_terminate", handleForceTerminate);
       if (import.meta.env.DEV) {
@@ -344,6 +364,15 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
       <div className="exam-layout">
         {/* Left: Active Question Card & Navigation */}
         <div>
+          {proctoringStatus?.message && (
+            <div role="status" className="alert alert-warning" style={{ marginBottom: "16px", alignItems: "center" }}>
+              <AlertCircle size={17} style={{ flexShrink: 0 }} />
+              <span>
+                {proctoringStatus.message} Your answers remain saved and no violation is recorded for service interruptions.
+              </span>
+            </div>
+          )}
+
           <div className="surface-card" style={{ padding: "30px", marginBottom: "18px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
               <span className="badge badge-indigo">Question {currentQuestionIndex + 1}</span>

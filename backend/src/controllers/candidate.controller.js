@@ -7,8 +7,47 @@ import TestAttempt from "../models/TestAttempt.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
-import { generateCandidateToken } from "../utils/token.js";
+import { generateCandidateToken, verifyCandidateToken } from "../utils/token.js";
+import { closeAiSession, getAiAuthHeaders } from "../utils/aiClient.js";
 import { withAttemptLock } from "../socket/proctoring.socket.js";
+
+let capacityReservationQueue = Promise.resolve();
+let inFlightAttemptStarts = 0;
+
+/**
+ * Serialize active-attempt counting and reserve an in-flight admission slot across
+ * async baseline/calibration AI calls so concurrent starts cannot overshoot MAX_CONCURRENT_EXAMS.
+ */
+const reserveExamCapacitySlot = async (maxConcurrentExams, now) => {
+  if (!maxConcurrentExams || maxConcurrentExams <= 0) {
+    return () => {};
+  }
+  let releaseReservation = () => {};
+  const checkAndReserve = async () => {
+    const activeCount = await TestAttempt.countDocuments({
+      status: "in_progress",
+      expiresAt: { $gt: now },
+    });
+    if (activeCount + inFlightAttemptStarts >= maxConcurrentExams) {
+      throw new ApiError(
+        503,
+        "Maximum concurrent examination capacity reached. Please try again in a few minutes."
+      );
+    }
+    inFlightAttemptStarts += 1;
+    let released = false;
+    releaseReservation = () => {
+      if (!released) {
+        released = true;
+        inFlightAttemptStarts = Math.max(0, inFlightAttemptStarts - 1);
+      }
+    };
+  };
+  const slotPromise = capacityReservationQueue.then(checkAndReserve, checkAndReserve);
+  capacityReservationQueue = slotPromise.catch(() => {});
+  await slotPromise;
+  return releaseReservation;
+};
 
 const requestAiBaselineValidation = async (imageBase64) => {
   const pythonServiceUrl = process.env.PYTHON_AI_SERVICE_URL;
@@ -22,7 +61,7 @@ const requestAiBaselineValidation = async (imageBase64) => {
     const response = await axios.post(
       `${pythonServiceUrl}/baseline/validate`,
       { image_base64: imageBase64 },
-      { timeout: 6000 }
+      { headers: getAiAuthHeaders(), timeout: 8000 }
     );
     return response.data;
   } catch (err) {
@@ -48,7 +87,7 @@ const requestAiGazeCalibration = async (frames) => {
     const response = await axios.post(
       `${pythonServiceUrl}/baseline/calibrate-gaze`,
       { frames },
-      { timeout: 8000 }
+      { headers: getAiAuthHeaders(), timeout: 10000 }
     );
     return response.data;
   } catch (err) {
@@ -277,6 +316,13 @@ export const startTestAttempt = asyncHandler(async (req, res) => {
     if (now > activeAttempt.expiresAt) {
       activeAttempt.status = "expired";
       await activeAttempt.save();
+      const expiredSession = await ProctoringSession.findOneAndUpdate(
+        { attemptId: activeAttempt._id, status: { $ne: "terminated" } },
+        { status: "completed", baselinePhoto: null, lastActivityAt: now }
+      );
+      if (expiredSession?._id) {
+        await closeAiSession(expiredSession._id);
+      }
       throw new ApiError(403, "Your previous attempt has expired");
     }
 
@@ -290,6 +336,24 @@ export const startTestAttempt = asyncHandler(async (req, res) => {
       throw new ApiError(
         403,
         "Your attempt was terminated due to proctoring policy violations"
+      );
+    }
+
+    // Require existing candidate attempt token before resuming an in-progress attempt
+    const existingToken = req.headers["x-candidate-token"];
+    let authorizedResume = false;
+    if (typeof existingToken === "string" && existingToken.trim()) {
+      try {
+        const decoded = verifyCandidateToken(existingToken.trim());
+        authorizedResume = String(decoded.attemptId) === String(activeAttempt._id);
+      } catch {
+        authorizedResume = false;
+      }
+    }
+    if (!authorizedResume) {
+      throw new ApiError(
+        409,
+        "An active examination attempt is already in progress for this email. Resume from your original browser session."
       );
     }
 
@@ -308,59 +372,68 @@ export const startTestAttempt = asyncHandler(async (req, res) => {
       }
     }
   } else {
-    // Require and validate usable baseline identity photo BEFORE creating attempt/session records
-    if (typeof baselinePhoto !== "string" || !baselinePhoto.trim()) {
-      throw new ApiError(
-        422,
-        "A valid identity baseline photo is required to begin the proctored examination."
-      );
-    }
+    const maxConcurrentExams = parseInt(process.env.MAX_CONCURRENT_EXAMS || "0", 10) || 0;
+    const releaseCapacitySlot = await reserveExamCapacitySlot(maxConcurrentExams, now);
 
-    const validation = await requestAiBaselineValidation(baselinePhoto);
-    if (!validation?.valid) {
-      throw new ApiError(
-        422,
-        validation?.message || "Invalid baseline reference photo. Please capture a clear, unobstructed face photo."
-      );
-    }
-
-    let gazeCalibration = null;
-    if (Array.isArray(calibrationFrames) && calibrationFrames.length > 0) {
-      try {
-        const calRes = await requestAiGazeCalibration(calibrationFrames);
-        gazeCalibration = extractNumericGazeCalibration(calRes);
-      } catch (calErr) {
-        console.warn("[Proctoring] Optional multi-frame gaze calibration skipped:", calErr.message);
+    let totalMarks;
+    let expiresAt;
+    try {
+      // Require and validate usable baseline identity photo BEFORE creating attempt/session records
+      if (typeof baselinePhoto !== "string" || !baselinePhoto.trim()) {
+        throw new ApiError(
+          422,
+          "A valid identity baseline photo is required to begin the proctored examination."
+        );
       }
+
+      const validation = await requestAiBaselineValidation(baselinePhoto);
+      if (!validation?.valid) {
+        throw new ApiError(
+          422,
+          validation?.message || "Invalid baseline reference photo. Please capture a clear, unobstructed face photo."
+        );
+      }
+
+      let gazeCalibration = null;
+      if (Array.isArray(calibrationFrames) && calibrationFrames.length > 0) {
+        try {
+          const calRes = await requestAiGazeCalibration(calibrationFrames);
+          gazeCalibration = extractNumericGazeCalibration(calRes);
+        } catch (calErr) {
+          console.warn("[Proctoring] Optional multi-frame gaze calibration skipped:", calErr.message);
+        }
+      }
+
+      totalMarks = test.questions.reduce(
+        (sum, q) => sum + (q.marks || 1),
+        0
+      );
+
+      expiresAt = new Date(Date.now() + test.duration * 60 * 1000);
+
+      activeAttempt = await TestAttempt.create({
+        testId: test._id,
+        candidateId: candidate._id,
+        answers: [],
+        startedAt: now,
+        expiresAt,
+        score: 0,
+        totalMarks,
+        status: "in_progress",
+      });
+
+      proctoringSession = await ProctoringSession.create({
+        attemptId: activeAttempt._id,
+        status: "active",
+        strikes: 0,
+        maxStrikes: 3,
+        baselinePhoto,
+        gazeCalibration,
+        lastActivityAt: now,
+      });
+    } finally {
+      releaseCapacitySlot();
     }
-
-    const totalMarks = test.questions.reduce(
-      (sum, q) => sum + (q.marks || 1),
-      0
-    );
-
-    const expiresAt = new Date(Date.now() + test.duration * 60 * 1000);
-
-    activeAttempt = await TestAttempt.create({
-      testId: test._id,
-      candidateId: candidate._id,
-      answers: [],
-      startedAt: now,
-      expiresAt,
-      score: 0,
-      totalMarks,
-      status: "in_progress",
-    });
-
-    proctoringSession = await ProctoringSession.create({
-      attemptId: activeAttempt._id,
-      status: "active",
-      strikes: 0,
-      maxStrikes: 3,
-      baselinePhoto,
-      gazeCalibration,
-      lastActivityAt: now,
-    });
   }
 
   // Sanitize questions: strip `correctAnswer` before sending to candidate!
@@ -560,14 +633,15 @@ export const submitTest = asyncHandler(async (req, res) => {
     attempt.submittedAt = now;
     await attempt.save();
 
-    // Mark proctoring session as completed atomically while holding attempt lock
+    // Mark proctoring session as completed and scrub retained biometric photo atomically while holding attempt lock
     await ProctoringSession.findOneAndUpdate(
       { attemptId: attempt._id, status: { $ne: "terminated" } },
-      { status: "completed", lastActivityAt: now }
+      { status: "completed", baselinePhoto: null, lastActivityAt: now }
     );
 
     return {
       alreadySubmitted: false,
+      sessionId: session?._id ? String(session._id) : null,
       payload: {
         attemptId: attempt._id,
         score: attempt.score,
@@ -581,6 +655,10 @@ export const submitTest = asyncHandler(async (req, res) => {
       },
     };
   });
+
+  if (result.sessionId) {
+    await closeAiSession(result.sessionId);
+  }
 
   return res
     .status(200)
@@ -620,7 +698,11 @@ export const getAttemptStatus = asyncHandler(async (req, res) => {
     await attempt.save();
     if (session && session.status !== "terminated") {
       session.status = "completed";
+      session.baselinePhoto = null;
       await session.save();
+    }
+    if (session?._id) {
+      await closeAiSession(session._id);
     }
   }
 

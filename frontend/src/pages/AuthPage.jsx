@@ -8,7 +8,9 @@ export const AuthPage = ({ onSuccess }) => {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const requireInviteField = import.meta.env?.VITE_REQUIRE_INVITE_CODE === "true";
   const role = "educator";
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
@@ -23,7 +25,7 @@ export const AuthPage = ({ onSuccess }) => {
     try {
       if (isRegister) {
         if (!name.trim()) throw new Error("Full name is required");
-        await register(name, email, password, role);
+        await register(name, email, password, role, inviteCode.trim() || undefined);
       } else {
         await login(email, password);
       }
@@ -215,6 +217,23 @@ export const AuthPage = ({ onSuccess }) => {
               </button>
             </div>
           </div>
+
+          {isRegister && requireInviteField && (
+            <div>
+              <label htmlFor="auth-invite-code" className="form-label">
+                Educator Invite Code
+              </label>
+              <input
+                id="auth-invite-code"
+                type="text"
+                required
+                placeholder="Enter organization invite code"
+                value={inviteCode}
+                onChange={(e) => setInviteCode(e.target.value)}
+                className="form-input"
+              />
+            </div>
+          )}
 
           {isRegister && (
             <div

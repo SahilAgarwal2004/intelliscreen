@@ -6,6 +6,7 @@ import ProctoringSession from "../models/ProctoringSession.js";
 import TestAttempt from "../models/TestAttempt.js";
 import { getCorsOptions } from "../utils/cors.js";
 import { verifyCandidateToken } from "../utils/token.js";
+import { closeAiSession, getAiAuthHeaders } from "../utils/aiClient.js";
 
 // Cooldown between successive strikes to allow candidate to see warning and correct posture
 const STRIKE_COOLDOWN_MS = process.env.STRIKE_COOLDOWN_MS
@@ -108,6 +109,33 @@ const consolidateSuppressedLog = async ({
   });
 
   return { session, anomalyLog: suppressedLog, cooldownSuppressed: true, consolidated: false };
+};
+
+const rehydrateAiSession = async (pythonServiceUrl, sessionId, attemptId, existingSessionDoc = null) => {
+  if (!pythonServiceUrl) return false;
+  const sessionDoc =
+    existingSessionDoc ||
+    (await ProctoringSession.findById(sessionId).select("baselinePhoto gazeCalibration status"));
+  if (!sessionDoc || sessionDoc.status === "terminated" || sessionDoc.status === "completed") {
+    return false;
+  }
+  try {
+    await axios.post(
+      `${pythonServiceUrl}/sessions/start`,
+      {
+        session_id: String(sessionDoc._id),
+        candidate_id: `cand_${attemptId}`,
+        test_id: "mcq_test",
+        baseline_photo: sessionDoc.baselinePhoto || null,
+        require_baseline: Boolean(sessionDoc.baselinePhoto),
+        gaze_calibration: sessionDoc.gazeCalibration || null,
+      },
+      { headers: getAiAuthHeaders(), timeout: 8000 }
+    );
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 // Serialize anomaly enforcement and submission per attemptId to prevent race conditions
@@ -242,7 +270,9 @@ export const handleAnomalyEnforcement = async (
             lastStrikeModality: finalModality,
             lastActivityAt: now,
             status: isTerminated ? "terminated" : "warning",
-            ...(isTerminated ? { terminatedAt: now, terminationReason } : {}),
+            ...(isTerminated
+              ? { terminatedAt: now, terminationReason, baselinePhoto: null }
+              : {}),
           },
         },
         { returnDocument: "after" }
@@ -257,6 +287,7 @@ export const handleAnomalyEnforcement = async (
           { _id: updatedSession.attemptId, status: "in_progress" },
           { status: "terminated" }
         );
+        await closeAiSession(updatedSession._id);
       }
 
       // Log the anomaly in database
@@ -401,20 +432,17 @@ export const initializeSocket = (httpServer) => {
         // Initialize session in Python AI service with candidate baseline photo
         const pythonServiceUrl = process.env.PYTHON_AI_SERVICE_URL;
         if (pythonServiceUrl) {
-          axios
-            .post(
-              `${pythonServiceUrl}/sessions/start`,
-              {
-                session_id: String(sessionRecord._id),
-                candidate_id: `cand_${attemptId}`,
-                test_id: "mcq_test",
-                baseline_photo: sessionRecord.baselinePhoto || null,
-                require_baseline: Boolean(sessionRecord.baselinePhoto),
-                gaze_calibration: sessionRecord.gazeCalibration || null,
-              },
-              { timeout: 8000 }
-            )
-            .catch(() => {});
+          rehydrateAiSession(pythonServiceUrl, sessionRecord._id, attemptId, sessionRecord).then(
+            (ok) => {
+              if (!ok && !socket.disconnected) {
+                socket.aiDegraded = true;
+                socket.emit("proctoring_status", {
+                  status: "degraded",
+                  message: "Proctoring AI monitor is initializing; your exam continues safely.",
+                });
+              }
+            }
+          );
         }
       } catch (err) {
         console.error("[Socket] Error registering socketId in session:", err.message);
@@ -444,10 +472,20 @@ export const initializeSocket = (httpServer) => {
               timestamp_ms: timestamp,
               include_diagnostics: process.env.NODE_ENV !== "production" && Boolean(includeDiagnostics),
             },
-            { timeout: 2500 }
+            {
+              headers: {
+                ...getAiAuthHeaders(),
+                "X-Require-Existing-Session": "true",
+              },
+              timeout: 2500,
+            }
           );
 
           if (socket.disconnected) return;
+          if (socket.aiDegraded) {
+            socket.aiDegraded = false;
+            socket.emit("proctoring_status", { status: "connected" });
+          }
 
           const {
             face_detected,
@@ -515,7 +553,36 @@ export const initializeSocket = (httpServer) => {
             });
           }
         } catch (axiosErr) {
-          // If Python AI microservice is still under work or offline, do not crash Node.js
+          if (axiosErr.response?.status === 409 && !socket.aiRehydrating) {
+            socket.aiRehydrating = true;
+            socket.aiDegraded = true;
+            socket.emit("proctoring_status", {
+              status: "reconnecting",
+              message: "Proctoring AI monitor restarted; restoring calibrated session...",
+            });
+            rehydrateAiSession(pythonServiceUrl, boundSessionId, socket.attemptId)
+              .then((restored) => {
+                if (socket.disconnected) return;
+                if (restored) {
+                  socket.aiDegraded = false;
+                  socket.emit("proctoring_status", { status: "connected" });
+                } else {
+                  socket.emit("proctoring_status", {
+                    status: "unavailable",
+                    message: "Proctoring AI calibration could not be restored automatically.",
+                  });
+                }
+              })
+              .finally(() => {
+                socket.aiRehydrating = false;
+              });
+          } else if (!socket.aiDegraded && !socket.disconnected) {
+            socket.aiDegraded = true;
+            socket.emit("proctoring_status", {
+              status: "degraded",
+              message: "Proctoring AI service is temporarily unavailable; reconnecting automatically.",
+            });
+          }
         }
       }
     });
@@ -556,7 +623,13 @@ export const initializeSocket = (httpServer) => {
               timestamp_ms: timestamp,
               audio_level: currentAudioLevel,
             },
-            { timeout: 6000 }
+            {
+              headers: {
+                ...getAiAuthHeaders(),
+                "X-Require-Existing-Session": "true",
+              },
+              timeout: 6000,
+            }
           );
           if (socket.disconnected) return;
           aiResponded = true;
@@ -649,6 +722,12 @@ export const initializeSocket = (httpServer) => {
           }
         } catch (axiosErr) {
           console.warn(`[Audio Proctoring] AI analysis request warning: ${axiosErr.message}`);
+          if (axiosErr.response?.status === 409 && !socket.aiRehydrating) {
+            socket.aiRehydrating = true;
+            rehydrateAiSession(pythonServiceUrl, boundSessionId, socket.attemptId).finally(() => {
+              socket.aiRehydrating = false;
+            });
+          }
         }
       }
 
@@ -711,12 +790,16 @@ export const initializeSocket = (httpServer) => {
       const pythonServiceUrl = process.env.PYTHON_AI_SERVICE_URL;
       if (pythonServiceUrl) {
         try {
-          await axios.post(`${pythonServiceUrl}/sessions/${boundSessionId}/test-incident`, {
-            incident_type: incidentType,
-            timestamp_ms: details?.timestamp || Date.now(),
-            details: details || {},
-          });
-        } catch (err) {
+          await axios.post(
+            `${pythonServiceUrl}/sessions/${boundSessionId}/test-incident`,
+            {
+              incident_type: incidentType,
+              timestamp_ms: details?.timestamp || Date.now(),
+              details: details || {},
+            },
+            { headers: getAiAuthHeaders(), timeout: 3000 }
+          );
+        } catch {
           // silently catch
         }
       }

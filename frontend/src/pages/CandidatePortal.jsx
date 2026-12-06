@@ -10,7 +10,7 @@ import {
   User,
   Eye,
 } from "lucide-react";
-import { candidateApi } from "../api/client";
+import { candidateApi, systemApi } from "../api/client";
 import { BrandMark } from "../components/BrandLogo";
 
 // ─── Step constants ──────────────────────────────────────────────────────────
@@ -135,12 +135,60 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
 
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [serviceReadiness, setServiceReadiness] = useState({
+    state: "checking", // checking | ready | initializing | unavailable
+    message: "",
+  });
 
   const previewVideoRef = useRef(null);
   const calibrationVideoRef = useRef(null);
   const mediaStreamRef = useRef(null);
   const stableValidCountRef = useRef(0);
   const captureInFlightRef = useRef(false);
+
+  const checkServiceReadiness = useCallback(async () => {
+    try {
+      const res = await systemApi.getReadiness();
+      if (res.ready) {
+        setServiceReadiness({ state: "ready", message: "" });
+        return true;
+      }
+      const aiStatus = res.aiService?.status;
+      setServiceReadiness({
+        state: "initializing",
+        message:
+          aiStatus === "initializing" || res.status === 503
+            ? "Proctoring AI services are initializing after a cold start. Please wait a moment before starting."
+            : "Proctoring services are completing startup checks. Please wait a moment.",
+      });
+      return false;
+    } catch {
+      setServiceReadiness({
+        state: "unavailable",
+        message: "Unable to verify proctoring service readiness right now. Please retry shortly.",
+      });
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let retryTimer = null;
+
+    const verify = async () => {
+      const ok = await checkServiceReadiness();
+      if (!cancelled && !ok) {
+        retryTimer = setTimeout(verify, 4000);
+      }
+    };
+
+    const initialTimer = setTimeout(verify, 0);
+    return () => {
+      cancelled = true;
+      clearTimeout(initialTimer);
+      if (retryTimer) clearTimeout(retryTimer);
+    };
+  }, [checkServiceReadiness]);
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -574,7 +622,9 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
         document.exitFullscreen().catch(() => {});
       }
       setError(err.message || "Failed to start assessment attempt");
-      if (err.status === 422) {
+      if (err.status === 503) {
+        checkServiceReadiness();
+      } else if (err.status === 422) {
         stableValidCountRef.current = 0;
         setBaselinePhoto(null);
         setPhotoConfirmed(false);
@@ -616,6 +666,36 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
       </div>
 
       <StepIndicator step={step} />
+
+      {/* Service readiness notice (shown only when services are initializing or unavailable) */}
+      {(step === STEP_CAMERA || step === STEP_READY) &&
+        (serviceReadiness.state === "initializing" || serviceReadiness.state === "unavailable") && (
+          <div
+            role="status"
+            className="alert alert-warning"
+            style={{
+              marginBottom: "18px",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              flexWrap: "wrap",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", flex: "1 1 260px" }}>
+              <AlertCircle size={18} style={{ flexShrink: 0 }} />
+              <span>{serviceReadiness.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={checkServiceReadiness}
+              className="btn-secondary"
+              style={{ padding: "6px 12px", fontSize: "0.78rem" }}
+            >
+              <RefreshCw size={13} />
+              Check Readiness
+            </button>
+          </div>
+        )}
 
       {/* Global error */}
       {error && (
@@ -1213,12 +1293,20 @@ export const CandidatePortal = ({ initialShareableLink, onStartExam }) => {
 
           <button
             type="submit"
-            disabled={loading}
+            disabled={
+              loading ||
+              serviceReadiness.state === "initializing" ||
+              serviceReadiness.state === "unavailable"
+            }
             className="btn-primary"
             style={{ padding: "14px", fontSize: "1rem" }}
           >
-            {loading ? "Initializing Proctored Session…" : "Begin Proctored Examination"}
-            {!loading && <ArrowRight size={18} />}
+            {loading
+              ? "Initializing Proctored Session…"
+              : serviceReadiness.state === "initializing"
+              ? "Waiting for Proctoring Services…"
+              : "Begin Proctored Examination"}
+            {!loading && serviceReadiness.state !== "initializing" && <ArrowRight size={18} />}
           </button>
 
           <p style={{ fontSize: "0.78rem", color: "var(--text-muted)", textAlign: "center", lineHeight: 1.5 }}>

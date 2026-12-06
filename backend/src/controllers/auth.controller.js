@@ -1,14 +1,36 @@
 import bcrypt from "bcrypt";
+import crypto from "crypto";
 import User from "../models/User.js";
 import { ApiError } from "../utils/ApiError.js";
 import { ApiResponse } from "../utils/ApiResponse.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { generateAccessToken } from "../utils/token.js";
 
+const safeStringEqual = (a, b) => {
+  const bufA = Buffer.from(String(a || ""), "utf8");
+  const bufB = Buffer.from(String(b || ""), "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+};
+
 // @desc    Register a new admin/educator
 // @route   POST /api/auth/register
-// @access  Public
+// @access  Public (configurable via ALLOW_PUBLIC_REGISTRATION / EDUCATOR_INVITE_CODE)
 export const register = asyncHandler(async (req, res) => {
+  if (String(process.env.ALLOW_PUBLIC_REGISTRATION || "").toLowerCase() === "false") {
+    throw new ApiError(403, "Public educator registration is disabled on this deployment.");
+  }
+
+  const requiredInvite = (process.env.EDUCATOR_INVITE_CODE || "").trim();
+  if (requiredInvite) {
+    const providedInvite = String(
+      req.body?.inviteCode || req.headers["x-educator-invite-code"] || ""
+    ).trim();
+    if (!providedInvite || !safeStringEqual(providedInvite, requiredInvite)) {
+      throw new ApiError(403, "Valid educator invite code is required to register.");
+    }
+  }
+
   const { name, email, password, role } = req.body || {};
 
   if (

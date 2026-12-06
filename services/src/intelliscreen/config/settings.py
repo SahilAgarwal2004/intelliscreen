@@ -22,6 +22,32 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     debug: bool = False
 
+    # Deployment Security, Caching & Session Lifecycle
+    ai_shared_secret: str = Field(
+        default="",
+        description="Optional shared secret required via X-AI-Service-Secret header when set.",
+    )
+    cors_origins: str = Field(
+        default="*",
+        description="Comma-separated allowed CORS origins (empty disables browser CORS in internal ingress).",
+    )
+    model_dir: str = Field(
+        default="",
+        description="Optional writable directory for vision model weights.",
+    )
+    session_ttl_sec: int = Field(
+        default=7200,
+        ge=60,
+        le=86400,
+        description="Idle TTL in seconds before stale AI session state is pruned from memory.",
+    )
+    max_active_sessions: int = Field(
+        default=20,
+        ge=1,
+        le=500,
+        description="Maximum active in-memory proctoring sessions per AI worker.",
+    )
+
     # Vision Ingestion & Processing
     vision_target_fps: float = Field(
         default=10.0,

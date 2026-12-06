@@ -51,8 +51,8 @@ export const AuthProvider = ({ children }) => {
     throw new Error(res.message || "Login failed");
   };
 
-  const register = async (name, email, password, role) => {
-    const res = await authApi.register(name, email, password, role);
+  const register = async (name, email, password, role, inviteCode) => {
+    const res = await authApi.register(name, email, password, role, inviteCode);
     if (res.success && res.data?.token) {
       localStorage.setItem("intelliscreen_token", res.data.token);
       setToken(res.data.token);

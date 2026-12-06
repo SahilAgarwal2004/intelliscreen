@@ -30,7 +30,7 @@ DEFAULT_LANDMARK_URL = (
     "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/"
     "float16/1/face_landmarker.task"
 )
-DEFAULT_WEIGHTS_DIR = os.path.join(
+DEFAULT_WEIGHTS_DIR = os.environ.get("INTELLISCREEN_MODEL_DIR", "").strip() or os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
     "models",
     "weights",
