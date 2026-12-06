@@ -333,7 +333,11 @@ export const handleAnomalyEnforcement = async (
         });
       }
 
-      return { session: updatedSession, anomalyLog };
+      if (socket && updatedSession.lastStrikeAt) {
+        socket.lastStrikeAtMs = new Date(updatedSession.lastStrikeAt).getTime();
+      }
+
+      return { session: updatedSession, anomalyLog, cooldownSuppressed: false };
     } catch (error) {
       console.error("[Proctoring] Error during anomaly enforcement:", error);
     }
@@ -502,10 +506,7 @@ export const initializeSocket = (httpServer) => {
             diagnostics,
           } = aiResponse.data;
 
-          if (process.env.NODE_ENV !== "production" && diagnostics) {
-            socket.emit("gaze_diagnostics", diagnostics);
-          }
-
+          let enforcementResult = null;
           if (is_malpractice_flagged) {
             let anomalyType = anomaly_type || null;
             let message = aiMessage || null;
@@ -533,23 +534,36 @@ export const initializeSocket = (httpServer) => {
             }
 
             // Do not enforce generic unattributable flags without a real anomaly
-            if (!anomalyType) return;
+            if (anomalyType) {
+              const normalizedSeverity = (severity || "medium").toLowerCase();
+              const finalSeverity =
+                normalizedSeverity === "critical"
+                  ? "high"
+                  : ["low", "medium", "high"].includes(normalizedSeverity)
+                  ? normalizedSeverity
+                  : "medium";
 
-            const normalizedSeverity = (severity || "medium").toLowerCase();
-            const finalSeverity =
-              normalizedSeverity === "critical"
-                ? "high"
-                : ["low", "medium", "high"].includes(normalizedSeverity)
-                ? normalizedSeverity
-                : "medium";
+              enforcementResult = await handleAnomalyEnforcement(io, socket, {
+                attemptId: socket.attemptId,
+                sessionId: boundSessionId,
+                anomalyType,
+                message: message || `Proctoring anomaly detected: ${anomalyType}`,
+                severity: finalSeverity,
+                modality: "vision",
+              });
+            }
+          }
 
-            await handleAnomalyEnforcement(io, socket, {
-              attemptId: socket.attemptId,
-              sessionId: boundSessionId,
-              anomalyType,
-              message: message || `Proctoring anomaly detected: ${anomalyType}`,
-              severity: finalSeverity,
-              modality: "vision",
+          if (process.env.NODE_ENV !== "production" && diagnostics) {
+            const elapsedSinceStrike = socket.lastStrikeAtMs ? Date.now() - socket.lastStrikeAtMs : STRIKE_COOLDOWN_MS;
+            const remainingCooldownSec =
+              socket.lastStrikeAtMs && elapsedSinceStrike < STRIKE_COOLDOWN_MS
+                ? Number(((STRIKE_COOLDOWN_MS - elapsedSinceStrike) / 1000).toFixed(1))
+                : 0;
+            socket.emit("gaze_diagnostics", {
+              ...diagnostics,
+              cooldown_suppressed: Boolean(enforcementResult?.cooldownSuppressed),
+              cooldown_remaining_sec: remainingCooldownSec,
             });
           }
         } catch (axiosErr) {

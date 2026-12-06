@@ -43,9 +43,11 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
   const [socket, setSocket] = useState(null);
   const [proctoringStatus, setProctoringStatus] = useState(null); // { status, message }
   const isSubmittingRef = useRef(false);
-  const [showGazeDiag, setShowGazeDiag] = useState(
-    () => import.meta.env.DEV && new URLSearchParams(window.location.search).get("diag") === "1"
-  );
+  const isDiagOptIn =
+    import.meta.env.DEV &&
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("diag") === "1";
+  const [showGazeDiag, setShowGazeDiag] = useState(() => isDiagOptIn);
   const [gazeDiag, setGazeDiag] = useState(null);
 
   // Final Submit
@@ -154,7 +156,7 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
     });
     newSocket.on("warning_issued", handleWarningIssued);
     newSocket.on("force_terminate", handleForceTerminate);
-    if (import.meta.env.DEV) {
+    if (isDiagOptIn) {
       newSocket.on("gaze_diagnostics", setGazeDiag);
     }
 
@@ -180,12 +182,12 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
       newSocket.off("proctoring_status");
       newSocket.off("warning_issued", handleWarningIssued);
       newSocket.off("force_terminate", handleForceTerminate);
-      if (import.meta.env.DEV) {
+      if (isDiagOptIn) {
         newSocket.off("gaze_diagnostics", setGazeDiag);
       }
       newSocket.disconnect();
     };
-  }, [attemptId, sessionId, examData.candidateToken, handleWarningIssued, handleForceTerminate]);
+  }, [attemptId, sessionId, examData.candidateToken, handleWarningIssued, handleForceTerminate, isDiagOptIn]);
 
   // Tab switch & Fullscreen violation detection
   useEffect(() => {
@@ -320,9 +322,9 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
             </span>
           </div>
 
-          {/* Right: Dev Diagnostics, Strikes Badge & Submit */}
+          {/* Right: Dev Diagnostics (explicit ?diag=1 opt-in only), Strikes Badge & Submit */}
           <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-            {import.meta.env.DEV && (
+            {isDiagOptIn && (
               <button
                 type="button"
                 onClick={() => setShowGazeDiag((prev) => !prev)}
@@ -598,12 +600,12 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
           sessionId={sessionId}
           strikes={strikes}
           maxStrikes={maxStrikes}
-          includeDiagnostics={import.meta.env.DEV && showGazeDiag}
+          includeDiagnostics={isDiagOptIn && showGazeDiag}
         />
       )}
 
-      {/* Development-Only Collapsible Gaze Diagnostics Overlay */}
-      {import.meta.env.DEV && showGazeDiag && !isTerminated && !isSubmitting && (
+      {/* Development-Only Collapsible Gaze Diagnostics Overlay (?diag=1 opt-in only) */}
+      {isDiagOptIn && showGazeDiag && !isTerminated && !isSubmitting && (
         <div
           style={{
             position: "fixed",
@@ -648,16 +650,21 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
                 {gazeDiag.baseline_head_pose?.yaw}°, {gazeDiag.baseline_head_pose?.pitch}°)
               </div>
               <div>
-                Live Gaze: ({gazeDiag.raw_gaze?.yaw}°, {gazeDiag.raw_gaze?.pitch}°) | Pose: (
+                Raw Iris: ({gazeDiag.raw_iris?.yaw ?? 0}°, {gazeDiag.raw_iris?.pitch ?? 0}°) | Ratio L/R:{" "}
+                {gazeDiag.eye_ratios?.left?.[0] ?? "-"},{gazeDiag.eye_ratios?.left?.[1] ?? "-"} /{" "}
+                {gazeDiag.eye_ratios?.right?.[0] ?? "-"},{gazeDiag.eye_ratios?.right?.[1] ?? "-"}
+              </div>
+              <div>
+                Fused Gaze: ({gazeDiag.raw_gaze?.yaw}°, {gazeDiag.raw_gaze?.pitch}°) | Head Pose: (
                 {gazeDiag.raw_head_pose?.yaw}°, {gazeDiag.raw_head_pose?.pitch}°)
               </div>
               <div>
-                Rel (smoothed): yaw {gazeDiag.smoothed_gaze?.yaw}° | pitch{" "}
-                {gazeDiag.smoothed_gaze?.pitch}°
+                Rel Offset: ({gazeDiag.relative_gaze?.yaw}°, {gazeDiag.relative_gaze?.pitch}°) | Smoothed: (
+                {gazeDiag.smoothed_gaze?.yaw}°, {gazeDiag.smoothed_gaze?.pitch}°)
               </div>
               <div>
-                Tol: yaw ±{gazeDiag.thresholds?.yaw}° | up +{gazeDiag.thresholds?.pitch_up}° / dn -
-                {gazeDiag.thresholds?.pitch_down}°
+                Class: {gazeDiag.gaze_direction || "CENTER"} | Tol: ±{gazeDiag.thresholds?.yaw}° / +
+                {gazeDiag.thresholds?.pitch_up}° / -{gazeDiag.thresholds?.pitch_down}°
               </div>
               <div>
                 Quality: conf {gazeDiag.landmark_confidence} | EAR {gazeDiag.avg_ear} | blink{" "}
@@ -665,7 +672,12 @@ export const ExamSession = ({ examData, onExamFinished, onExamTerminated }) => {
               </div>
               <div>
                 State: {gazeDiag.anomaly_state} | out {String(gazeDiag.gaze_out_of_bounds_instant)}{" "}
-                | dur {gazeDiag.temporal_gaze_duration_sec}s
+                | dur {gazeDiag.temporal_gaze_duration_sec}s | cooldown{" "}
+                {gazeDiag.cooldown_suppressed
+                  ? "suppressed"
+                  : gazeDiag.cooldown_remaining_sec > 0
+                  ? `${gazeDiag.cooldown_remaining_sec}s`
+                  : "ready"}
               </div>
               <div style={{ color: gazeDiag.strike_eligible ? "var(--danger-text)" : "var(--success-text)" }}>
                 Strike Eligible: {String(gazeDiag.strike_eligible)} ({gazeDiag.strike_reason})

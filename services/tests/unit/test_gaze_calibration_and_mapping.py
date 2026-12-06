@@ -168,9 +168,9 @@ def _start_calibrated_session(
                 "baseline_gaze_pitch": baseline_gaze_pitch,
                 "baseline_head_yaw": baseline_head_yaw,
                 "baseline_head_pitch": baseline_head_pitch,
-                "yaw_tolerance": 22.0,
-                "pitch_up_tolerance": 18.0,
-                "pitch_down_tolerance": 22.0,
+                "yaw_tolerance": 16.0,
+                "pitch_up_tolerance": 14.0,
+                "pitch_down_tolerance": 14.0,
             },
         },
     )
@@ -213,7 +213,7 @@ def test_gaze_scenarios_1_to_9_with_calibrated_baseline():
         assert res["anomaly_type"] is None
         assert res["diagnostics"]["anomaly_state"] == "NORMAL"
 
-    # Scenario 2: Reading top/bottom/left/right/corners within calibrated tolerance (±22° yaw, +18°/-22° pitch)
+    # Scenario 2: Reading top/bottom/left/right/corners within calibrated tolerance (±16° yaw, +14°/-14° pitch)
     corner_offsets = [
         (10.0, 9.0),     # top-right
         (-11.0, 8.0),    # top-left
@@ -292,7 +292,7 @@ def test_gaze_scenarios_1_to_9_with_calibrated_baseline():
         assert res["gaze_reliable"] is False
         assert res["is_malpractice_flagged"] is False
 
-    # Scenario 7 & 12: Sustained off-screen gaze deviation (>= 2.0s) IS caught as gaze_deviation!
+    # Scenario 7 & 12: Sustained off-screen gaze deviation (>= 1.5s) IS caught as gaze_deviation!
     last_res = None
     for idx_offset in range(7):
         step_idx = 60 + idx_offset
@@ -309,9 +309,9 @@ def test_gaze_scenarios_1_to_9_with_calibrated_baseline():
     assert last_res["is_malpractice_flagged"] is True
     assert last_res["anomaly_type"] == "gaze_deviation"
 
-    # Scenario 8: Candidate returns to normal viewing -> clears active gaze deviation immediately (no stale strikes)
+    # Scenario 8: Candidate returns to normal viewing -> clears active gaze deviation after EMA decay + debounce (no stale strikes)
     recovery_res = None
-    for idx_offset in range(3):
+    for idx_offset in range(4):
         step_idx = 67 + idx_offset
         fake = _make_fake_pipeline_result(
             timestamp_ms=step_idx * 500,
@@ -374,9 +374,9 @@ def test_gaze_calibration_scenarios_10_and_11_real_pipeline():
     cal = good_resp.json()
     assert cal["calibrated"] is True
     assert cal["samples_used"] >= 1
-    assert cal["yaw_tolerance"] == 22.0
-    assert cal["pitch_up_tolerance"] == 18.0
-    assert cal["pitch_down_tolerance"] == 22.0
+    assert cal["yaw_tolerance"] == 16.0
+    assert cal["pitch_up_tolerance"] == 14.0
+    assert cal["pitch_down_tolerance"] == 14.0
 
 
 def test_explicit_event_mapping_and_no_sticky_other_spam():
@@ -432,12 +432,14 @@ def test_diagnostics_disabled_in_production_enabled_in_dev():
     dev_diag_ep = client.get(f"/api/v1/sessions/{sid}/gaze-diagnostics")
     assert dev_diag_ep.status_code == 200
 
-    # Production mode: must strip diagnostics from frame response and return 404 on endpoint
+    # Production mode: must strip diagnostics from frame response, skip internal storage, and return 404
+    session_manager.get_session(sid).latest_gaze_diagnostics = None
     prod_settings = SimpleNamespace(
         env="production",
-        gaze_yaw_threshold=22.0,
-        gaze_pitch_up_threshold=18.0,
-        gaze_pitch_down_threshold=22.0,
+        ai_shared_secret="",
+        gaze_yaw_threshold=16.0,
+        gaze_pitch_up_threshold=14.0,
+        gaze_pitch_down_threshold=14.0,
         head_yaw_threshold=26.0,
         head_pitch_threshold=22.0,
         gaze_diagnostics=True,
@@ -446,5 +448,6 @@ def test_diagnostics_disabled_in_production_enabled_in_dev():
         with patch.object(session_manager.vision_pipeline, "process_frame", return_value=fake):
             prod_res = _post_b64_frame(sid, blank_b64, 2, 1000, diag=True).json()
         assert prod_res["diagnostics"] is None
+        assert session_manager.get_session(sid).latest_gaze_diagnostics is None
         prod_diag_ep = client.get(f"/api/v1/sessions/{sid}/gaze-diagnostics")
         assert prod_diag_ep.status_code == 404

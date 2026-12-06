@@ -46,6 +46,8 @@ class GazeResult:
     right_eye_ratio: tuple[float, float]
     head_pose_yaw: float
     head_pose_pitch: float
+    iris_yaw: float = 0.0
+    iris_pitch: float = 0.0
     is_missing: bool = False
     is_reliable: bool = True
     latency_ms: float = 0.0
@@ -253,6 +255,8 @@ class GazeEstimator:
             right_eye_ratio=(round(r_rx, 3), round(r_ry, 3)),
             head_pose_yaw=round(head_yaw, 2),
             head_pose_pitch=round(head_pitch, 2),
+            iris_yaw=round(float(iris_yaw), 2),
+            iris_pitch=round(float(iris_pitch), 2),
             is_missing=False,
             is_reliable=is_reliable,
             latency_ms=round(latency_ms, 2),

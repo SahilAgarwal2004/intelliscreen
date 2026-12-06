@@ -562,7 +562,10 @@ def get_session_summary(session_id: str) -> SessionSummaryResponse:
     )
 
 
-@router.get("/sessions/{session_id}/gaze-diagnostics")
+@router.get(
+    "/sessions/{session_id}/gaze-diagnostics",
+    dependencies=[Depends(verify_ai_secret)],
+)
 def get_gaze_diagnostics(session_id: str) -> dict[str, Any]:
     """Development-only endpoint exposing latest non-biometric gaze calibration & smoothing diagnostics."""
     settings = get_settings()
@@ -872,11 +875,17 @@ def _execute_proctoring_pipeline(
         diag_payload = {
             "baseline_gaze": {"yaw": round(b_gaze_yaw, 2), "pitch": round(b_gaze_pitch, 2)},
             "baseline_head_pose": {"yaw": round(b_head_yaw, 2), "pitch": round(b_head_pitch, 2)},
+            "raw_iris": {"yaw": round(float(getattr(gaze_res, "iris_yaw", 0.0)), 2), "pitch": round(float(getattr(gaze_res, "iris_pitch", 0.0)), 2)},
+            "eye_ratios": {
+                "left": getattr(gaze_res, "left_eye_ratio", (0.5, 0.5)),
+                "right": getattr(gaze_res, "right_eye_ratio", (0.5, 0.5)),
+            },
             "raw_gaze": {"yaw": gaze_res.yaw, "pitch": gaze_res.pitch},
             "relative_gaze": {"yaw": round(rel_gaze_yaw, 2), "pitch": round(rel_gaze_pitch, 2)},
             "smoothed_gaze": {"yaw": round(s_gaze_yaw, 2), "pitch": round(s_gaze_pitch, 2)},
             "raw_head_pose": {"yaw": hp_res.yaw, "pitch": hp_res.pitch, "roll": hp_res.roll},
             "relative_head_pose": {"yaw": round(s_head_yaw, 2), "pitch": round(s_head_pitch, 2)},
+            "gaze_direction": gaze_dir_enum.value,
             "thresholds": {"yaw": yaw_tol, "pitch_up": up_tol, "pitch_down": down_tol},
             "landmark_confidence": round(float(hp_res.confidence), 3),
             "avg_ear": lm_res.avg_ear,
