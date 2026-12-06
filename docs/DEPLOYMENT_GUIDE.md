@@ -129,6 +129,8 @@ See [services/.env.example](../services/.env.example):
 | `INTELLISCREEN_MODEL_DIR` | Yes | `/app/.cache/models` |
 | `INTELLISCREEN_SESSION_TTL_SEC` | No | `7200` |
 | `INTELLISCREEN_MAX_ACTIVE_SESSIONS` | Recommended | `1` (matches `MAX_CONCURRENT_EXAMS=1`; slots release immediately on submit/termination/expiry via `/sessions/{id}/end`) |
+| `INTELLISCREEN_GAZE_YAW_THRESHOLD` / `GAZE_PITCH_*` | No (defaults aligned) | Validated defaults: `16.0` yaw / `14.0` pitch (`_UP`/`_DOWN`), `45.0`/`35.0` iris scales, `1.5` s `TEMPORAL_SUSPICIOUS_LOOK_AWAY_MIN_SEC`, `0.32` object threshold |
+| `INTELLISCREEN_GAZE_DIAGNOSTICS` | No | Keep `false` (`routes.py` forces diagnostics off whenever `INTELLISCREEN_ENV=production`) |
 
 ---
 
@@ -196,3 +198,15 @@ Both packages allow anonymous public pulls (no Azure Container Apps registry cre
 ### Rollback Procedure
 - **Frontend (Vercel):** Promote the previous healthy deployment in Vercel Dashboard → **Deployments** → **Promote to Production**.
 - **Backend / AI (Azure Container Apps):** List revisions via Azure Portal or `az containerapp revision list`, and route `100%` traffic back to the previous known-good revision (or redeploy the prior immutable GHCR SHA tag).
+
+---
+
+## 9. Native Local Demonstration Setup (macOS Offline Mode)
+
+For live offline academic demonstrations on macOS without Docker or internet access:
+
+- **Start full native stack:** `./scripts/start-demo.sh`
+  - Verifies local `.env` files, `services/.venv`, `node_modules`, and `$HOME/.local/mongodb/bin/mongod`, then starts persistent local MongoDB (`127.0.0.1:27017`, `--dbpath $HOME/.local/mongodb/demo-data`), FastAPI AI service (`127.0.0.1:8000`, `HF_HUB_OFFLINE=1`), Express backend (`127.0.0.1:5001`), and Vite dev frontend (`http://localhost:5173`).
+  - Runs [seed-demo.mjs](../scripts/seed-demo.mjs) idempotently to ensure the local-development-only demo educator (`demo.educator@intelliscreen.local`) and demo exam (`cs301demo2026`) exist. Both scripts refuse execution if `NODE_ENV=production`, `INTELLISCREEN_ENV=production`, or any non-local MongoDB URI is supplied, and `seed-demo.mjs` is never imported by the production server.
+- **Stop stack cleanly (preserving local DB):** `./scripts/stop-demo.sh`
+- **Diagnostics isolation:** Normal exam URLs (`http://localhost:5173/test/cs301demo2026`) hide all diagnostic controls/overlays. Developers can inspect live telemetry locally in dev mode only via explicit `?diag=1` opt-in (`http://localhost:5173/test/cs301demo2026?diag=1`).

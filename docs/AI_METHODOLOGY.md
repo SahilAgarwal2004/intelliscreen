@@ -160,10 +160,10 @@ ALGORITHM: ValidateBaselineImage(image_bytes)
 - **Personalized Screen-Viewing Calibration ([baseline.py](../services/src/intelliscreen/vision/baseline.py#L125-L205)):**
   - During Step 5 of check-in, up to 8 frames (4 captured by frontend) are filtered for single-face, reliable, non-blinking frames (`head_pose.confidence >= 0.35`).
   - Computes **median** resting offsets across valid samples: $(\hat{g}_{\text{yaw}}, \hat{g}_{\text{pitch}})$ and $(\hat{h}_{\text{yaw}}, \hat{h}_{\text{pitch}})$, stored per session on `ActiveSession` (fixing an earlier concurrency bug where calibration mutated a shared global `GazeEstimator`).
-  - Computes bounded asymmetric tolerances:
-    $$\tau_{\text{yaw}} = \max\!\big(22.0,\; \min\!\big(28.0,\; \max_i |y_i - \hat{g}_{\text{yaw}}| + 6.0\big)\big)$$
-    $$\tau_{\text{up}} = \max\!\big(18.0,\; \min\!\big(22.0,\; \max_i \max(0, p_i - \hat{g}_{\text{pitch}}) + 5.0\big)\big)$$
-    $$\tau_{\text{down}} = \max\!\big(22.0,\; \min\!\big(26.0,\; \max_i \max(0, \hat{g}_{\text{pitch}} - p_i) + 6.0\big)\big)$$
+  - Computes bounded asymmetric tolerances (`settings.gaze_yaw_threshold=16.0`, `settings.gaze_pitch_up_threshold=14.0`, `settings.gaze_pitch_down_threshold=14.0`):
+    $$\tau_{\text{yaw}} = \max\!\big(16.0,\; \min\!\big(28.0,\; \max_i |y_i - \hat{g}_{\text{yaw}}| + 6.0\big)\big)$$
+    $$\tau_{\text{up}} = \max\!\big(14.0,\; \min\!\big(22.0,\; \max_i \max(0, p_i - \hat{g}_{\text{pitch}}) + 5.0\big)\big)$$
+    $$\tau_{\text{down}} = \max\!\big(14.0,\; \min\!\big(26.0,\; \max_i \max(0, \hat{g}_{\text{pitch}} - p_i) + 6.0\big)\big)$$
 - **Per-Session EMA Smoothing & Hysteresis ([routes.py](../services/src/intelliscreen/api/routes.py#L549-L615)):**
   - On reliable frames, baseline-relative angles $\Delta \theta_t = \theta_{\text{raw},t} - \hat{\theta}$ are smoothed with Exponential Moving Average ($\alpha = 0.45$):
     $$s_t = 0.45 \cdot \Delta \theta_t + 0.55 \cdot s_{t-1} \qquad (s_0 = \Delta \theta_0)$$
@@ -290,10 +290,12 @@ stateDiagram-v2
 | `FaceAbsenceTracker` | `FACE_MISSING` / `POSSIBLE_ABSENCE` | `1.2 s` / `10.0 s` | `2` |
 | `MultipleFacesTracker` | `MULTIPLE_FACES` | `0.8 s` | `2` |
 | `PhoneDetectionTracker` | `PHONE_DETECTED` | `0.8 s` | `2` |
-| `GazeDeviationTracker` | `PROLONGED_OFF_SCREEN_GAZE` / `LOOKING_{LEFT,RIGHT,UP,DOWN}` | `2.0 s` / `2.0 s` | `2` |
+| `GazeDeviationTracker` | `PROLONGED_OFF_SCREEN_GAZE` / `LOOKING_{LEFT,RIGHT,UP,DOWN}` | `1.5 s` / `2.0 s` | `2` |
 | `HeadTurnTracker` | `HEAD_TURN` | `2.0 s` | `2` |
 | `SpeakingTracker` | `SPEAKING_DETECTED` | `2.0 s` | `1` |
 | `ExcessiveNoiseTracker` | `EXCESSIVE_NOISE` | `3.0 s` | `1` |
+
+*(Note: `Settings` also defines `temporal_normal_look_away_max_sec = 1.2`, which is kept aligned in config templates but is not directly read by `TemporalEngineConfig.from_settings()`.)*
 
 `TemporalEventEngine` tracks video timestamps (`_last_processed_time_sec`, raising `TemporalEngineError` on non-monotonic video frames) independently from audio timestamps (`_last_audio_time_sec`) so interleaved async HTTP requests from video and audio workers never conflict.
 

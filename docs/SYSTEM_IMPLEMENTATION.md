@@ -41,7 +41,7 @@ The frontend is a React 19 + Vite single-page application using native `fetch` (
   - Attaches `visibilitychange` (`tab_switch`) and `fullscreenchange` (`fullscreen_exit`) listeners forwarding `client_incident` events.
   - Runs a `1000 ms` countdown timer (turning critical red `< 300 s`), auto-submitting at `0` via `POST /api/candidate/submit` (guarded by `isSubmittingRef`).
   - Persists MCQ selections optimistically while calling `POST /api/candidate/answer`.
-  - Supports a dev-only `?diag=1` query parameter (`import.meta.env.DEV`) to inspect real-time `gaze_diagnostics`.
+  - Supports a development-only `?diag=1` URL opt-in (`import.meta.env.DEV`) to inspect real-time `gaze_diagnostics`; normal examination sessions and production builds hide and exclude all diagnostic controls and telemetry.
 - **Proctoring Media Widget ([ProctorCamera.jsx](../frontend/src/components/ProctorCamera.jsx)):**
   - Captures `640×480` JPEG frames (`0.65` quality) every **`500 ms`** (`2.0 FPS`; UI footer displays `"Vision Monitor"`) and emits `media_frame`.
   - Runs an `AudioContext` + `AnalyserNode` (`fftSize = 64`) VU meter (`<=12` green, `13–24` amber, `>24` red) and spawns a fresh `MediaRecorder` every **`2500 ms`** (`audio/webm;codecs=opus` fallback cascade) to emit standalone `audio_chunk` slices with peak `audioLevel`.
